@@ -51,10 +51,26 @@ targets:
         INFOPLIST_FILE: Config/Keyboard-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/FlowKeyboard.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
+  FlowDictateUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: FlowDictate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BUNDLE_ID_BASE).uitests"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: FlowDictate
 schemes:
   FlowDictate:
     build:
       targets:
         FlowDictate: all
+    test:
+      config: Debug
+      targets:
+        - FlowDictateUITests
     archive:
       config: Release

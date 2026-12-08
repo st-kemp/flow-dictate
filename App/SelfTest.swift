@@ -1,0 +1,126 @@
+import Foundation
+import Speech
+import SwiftUI
+import FlowCleanup
+
+/// CI-only speech test. Runs when the app is launched with FD_SELFTEST=1: transcribes every audio
+/// file in FD_SELFTEST_DIR (or Documents/selftest) with SFSpeechURLRecognitionRequest, with and
+/// without recognizer punctuation, runs each transcript through the app's TextPipeline, and writes
+/// JSON to FD_SELFTEST_OUT (and Documents/selftest-results.json). Never runs in normal use.
+@MainActor
+final class SelfTestRunner: ObservableObject {
+    @Published private(set) var status = "SELFTEST starting"
+
+    static var isRequested: Bool {
+        ProcessInfo.processInfo.environment["FD_SELFTEST"] == "1"
+    }
+
+    enum SelfTestError: Error { case recognizerUnavailable, timeout }
+
+    func run() async {
+        let env = ProcessInfo.processInfo.environment
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let clipsDir = env["FD_SELFTEST_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? docs.appendingPathComponent("selftest", isDirectory: true)
+
+        status = "SELFTEST requesting speech permission"
+        let auth = await withCheckedContinuation { (c: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
+        }
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        let audioExtensions: Set<String> = ["wav", "aiff", "aif", "m4a", "caf"]
+        let files = ((try? FileManager.default.contentsOfDirectory(at: clipsDir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { audioExtensions.contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var results: [[String: Any]] = []
+        for file in files {
+            var entry: [String: Any] = ["file": file.lastPathComponent]
+            for punctuation in [true, false] {
+                let tag = punctuation ? "punctuated" : "plain"
+                status = "SELFTEST " + file.lastPathComponent + " (" + tag + ")"
+                let started = Date()
+                do {
+                    guard let recognizer, recognizer.isAvailable else { throw SelfTestError.recognizerUnavailable }
+                    let raw = try await Self.transcribe(file, recognizer: recognizer, punctuation: punctuation)
+                    let output = await TextPipeline.process(raw, aiPolish: true, spokenPunctuation: true)
+                    entry[tag] = ["raw": raw, "cleaned": output.text, "usedAI": output.usedAI,
+                                  "seconds": Date().timeIntervalSince(started)] as [String: Any]
+                } catch {
+                    entry[tag] = ["error": String(describing: error)]
+                }
+            }
+            results.append(entry)
+        }
+
+        let summary: [String: Any] = [
+            "speechAuthorization": auth.rawValue,
+            "recognizerAvailable": recognizer?.isAvailable ?? false,
+            "supportsOnDeviceRecognition": recognizer?.supportsOnDeviceRecognition ?? false,
+            "foundationModelsAvailable": LLMPolisher.isAvailable,
+            "clipsDirectory": clipsDir.path,
+            "fileCount": files.count,
+            "results": results,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: docs.appendingPathComponent("selftest-results.json"))
+            if let out = env["FD_SELFTEST_OUT"] {
+                try? data.write(to: URL(fileURLWithPath: out))
+            }
+        }
+        status = "SELFTEST DONE (" + String(files.count) + " clips, auth " + String(auth.rawValue) + ")"
+    }
+
+    nonisolated private static func transcribe(_ url: URL, recognizer: SFSpeechRecognizer, punctuation: Bool) async throws -> String {
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.shouldReportPartialResults = false
+        request.addsPunctuation = punctuation
+        request.taskHint = .dictation
+        if recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+        let once = Once()
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+            let task = recognizer.recognitionTask(with: request) { result, error in
+                if let result, result.isFinal {
+                    if once.claim() { continuation.resume(returning: result.bestTranscription.formattedString) }
+                } else if let error {
+                    if once.claim() { continuation.resume(throwing: error) }
+                }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 90) {
+                if once.claim() {
+                    task.cancel()
+                    continuation.resume(throwing: SelfTestError.timeout)
+                }
+            }
+        }
+    }
+}
+
+/// Resumes a continuation exactly once.
+final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if done { return false }
+        done = true
+        return true
+    }
+}
+
+struct SelfTestOverlay: View {
+    @StateObject private var runner = SelfTestRunner()
+
+    var body: some View {
+        Text(runner.status)
+            .font(.caption.monospaced())
+            .padding(8)
+            .background(Color.yellow.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityIdentifier("selftest-status")
+            .task { await runner.run() }
+    }
+}

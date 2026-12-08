@@ -6,6 +6,7 @@ struct ContentView: View {
     @AppStorage(Prefs.aiPolish) private var aiPolish = true
     @AppStorage(Prefs.spokenPunctuation) private var spokenPunctuation = true
     @State private var copied = false
+    @State private var tryText = ""
 
     var body: some View {
         NavigationStack {
@@ -13,6 +14,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     transcript
                     recordButton
+                    tryField
                     if let message = dictation.errorMessage {
                         Label(message, systemImage: "exclamationmark.triangle")
                             .font(.callout)
@@ -73,6 +75,14 @@ struct ContentView: View {
         .buttonStyle(.borderedProminent)
         .tint(listening ? Color.red : Color.accentColor)
         .disabled(dictation.phase == .processing)
+    }
+
+    /// A place to try the Flow keyboard without leaving the app.
+    private var tryField: some View {
+        TextField("Try the keyboard here: tap, then 🌐 to switch to Flow", text: $tryText, axis: .vertical)
+            .lineLimit(1...4)
+            .textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier("tryField")
     }
 
     private var returnHint: some View {

@@ -80,5 +80,7 @@ iOS has no public API to jump back to the previous app. After stopping in the ap
 
 ## Development
 
+- Simulator beta test: `.github/workflows/simulator-test.yml` builds for the newest iPhone simulator, takes screenshots (app, dictation attempt, Flow keyboard), and runs an in-app speech self-test on clips made with macOS `say` (app launched with `FD_SELFTEST=1`). Download the `simulator-test` artifact from the run.
+
 - Cleanup tests: `swift test --package-path Packages/FlowCleanup` (runs on macOS or Linux).
 - Generate the project on a Mac: `brew install xcodegen && xcodegen generate && open FlowDictate.xcodeproj`.

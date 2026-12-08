@@ -9,6 +9,9 @@ struct FlowDictateApp: App {
             ContentView()
                 .environmentObject(dictation)
                 .onOpenURL { dictation.handle(url: $0) }
+                .overlay(alignment: .top) {
+                    if SelfTestRunner.isRequested { SelfTestOverlay() }
+                }
         }
     }
 }
