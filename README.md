@@ -1,6 +1,6 @@
 # Flow Dictate
 
-A free, personal smart-dictation app for iPhone that works better than the built-in phone dictation: a custom keyboard with a mic button, live Apple speech recognition, rule-based cleanup (fillers, stutters, "no wait / scratch that" corrections), and an optional on-device Apple Intelligence polish on iOS 26.
+A free, personal smart-dictation app for iPhone that works better than the built-in phone dictation: a custom keyboard with a mic button, live Apple speech recognition, and cleanup that removes fillers and stutters, applies spoken corrections ("no wait", "scratch that"), and formats paragraphs and lists. On iOS 26 with Apple Intelligence the on-device model does the cleanup; bounded rule-based cleanup is the fallback everywhere else.
 
 Built without a Mac: the Xcode project is generated and compiled on free GitHub Actions macOS runners, and the IPA is sideloaded from Windows with Sideloadly.
 
@@ -10,16 +10,18 @@ Built without a Mac: the Xcode project is generated and compiled on free GitHub 
 App/                      SwiftUI containing app "Flow Dictate" (iOS 17+)
   DictationController     AVAudioSession + AVAudioEngine + SFSpeechRecognizer (on-device when supported),
                           live text, auto-restarts recognition segments, keeps running in background
-  TextPipeline            rules -> optional LLM polish -> fallback to rules
-  LLMPolisher             Apple Foundation Models (#if canImport + #available(iOS 26)), 10 s timeout,
-                          output validated (no added/dropped content), else nil
+  TextPipeline            raw transcript -> on-device model (main cleaner) -> fallback to rules
+  LLMPolisher             Apple Foundation Models (#if canImport + #available(iOS 26)), guided generation,
+                          8-25 s timeout, output validated (no new facts, no chat replies), else rules
+  CleanupLabView          "Test cleanup" screen: raw vs rules vs Apple Intelligence
 Keyboard/                 Custom keyboard extension (UIKit): Dictate/Stop, Insert last, globe, space, delete, return
 Shared/                   Compiled into both targets
   AppConfig               reads App Group id + URL scheme from Info.plist
   HandoffStore            App Group UserDefaults: last text + timestamp + id, recording heartbeat
   DarwinNotifications     cross-process "stop" / "finished" / "state changed" signals
 Packages/FlowCleanup/     Pure Swift package (no Foundation/UIKit), unit-tested with `swift test`
-  TextCleaner             spoken punctuation -> fillers -> self-corrections -> stutters -> formatting
+  TextCleaner             spoken punctuation, addresses, list commands -> fillers -> bounded self-corrections
+                          -> stutters -> formatting (weekday/month caps, questions, list lines)
   Polish                  LLM prompt + output validator
 Config/                   Shared.xcconfig (ALL identifiers), Info.plists, entitlements
 project.yml               XcodeGen spec (the .xcodeproj is generated on CI, not committed)
@@ -68,13 +70,14 @@ iOS has no public API to jump back to the previous app. After stopping in the ap
 - **Free account limits:** at most **3 sideloaded apps** installed at once and **10 App IDs per 7 days**. This app uses **2 App IDs** (app + keyboard extension), and each re-install with a changed bundle id uses more.
 - Keyboard-to-app needs a visible app switch: iOS doesn't allow recording from a keyboard, and there's no API to return automatically.
 - Speech recognition: on-device when the phone supports it (no time limit). Server recognition has roughly a 1-minute-per-request limit; the app restarts segments automatically but may drop a word at the boundaries. Recognition in the background relies on the active audio session and is not guaranteed by Apple.
-- Rule-based cleanup is deliberately conservative ("like" / "you know" only when set off by commas; "sorry" / "I mean" corrections only with pauses). The LLM pass needs iOS 26 + Apple Intelligence (iPhone 15 Pro or newer) and is skipped otherwise. Its output is rejected if it adds or drops too many words.
+- Rule-based cleanup is a deliberately conservative safety net: a correction removes at most the corrected value, the last few words or one clause, never a greeting or the whole message, and "sorry" / "I mean" / "make that" without pauses only apply when the corrected value lines up (for example "friday sorry thursday"). Spoken list commands: "bullet point" / "new bullet" and "number one, number two..."; "new paragraph" and "new line". Paragraphing of long run-on speech is left to the model.
+- The model pass needs iOS 26 + Apple Intelligence (iPhone 15 Pro or newer) and is skipped otherwise. Its output is rejected (rules are used) if it is empty, reads like a chat reply, adds numbers or several words that weren't said, or drops far more than a spoken correction explains. Use **Test cleanup** in the app to compare raw, rules and model output.
 - English (en-US) only in v1. No app icon yet.
 
 ## Roadmap
 
 - Evaluate **WhisperKit** (on-device Whisper via Core ML) and **Cohere Transcribe 2 Nano** for accuracy, latency and battery vs Apple Speech; pluggable `Transcriber` protocol.
-- Better LLM cleanup: structured output with Foundation Models guided generation, user dictionary / names, per-app tone (email vs chat), optional user-supplied API key.
+- Better LLM cleanup: user dictionary / names, per-app tone (email vs chat), optional user-supplied API key.
 - Personal vocabulary (`contextualStrings`), more languages, app icon, haptics, history list.
 - Keyboard: QWERTY layout, waveform while listening.
 

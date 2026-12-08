@@ -20,6 +20,7 @@ struct ContentView: View {
                     }
                     if dictation.phase == .idle && !dictation.finalText.isEmpty {
                         returnHint
+                        comparison
                     }
                     settings
                     SetupGuide()
@@ -95,15 +96,38 @@ struct ContentView: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
+    /// Raw transcript vs cleaned text for the last dictation.
+    private var comparison: some View {
+        DisclosureGroup("Compare with raw transcript") {
+            VStack(alignment: .leading, spacing: 10) {
+                CompareBlock(title: "Raw transcript", text: dictation.lastRaw)
+                CompareBlock(title: "Rules only", text: dictation.lastRulesText)
+                Text(dictation.lastAIStatus)
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+                NavigationLink("Try it on the Test cleanup screen") {
+                    CleanupLabView(initialRaw: dictation.lastRaw)
+                }
+                .font(.callout)
+            }
+            .padding(.top, 6)
+        }
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private var settings: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("AI polish (Apple Intelligence)", isOn: $aiPolish)
-            Text(LLMPolisher.isAvailable
-                 ? "On-device model available."
-                 : "Needs iOS 26 with Apple Intelligence turned on. Rule-based cleanup is used otherwise.")
+            Toggle("AI cleanup (Apple Intelligence)", isOn: $aiPolish)
+            Text(LLMPolisher.availabilityDescription)
                 .font(.caption)
                 .foregroundStyle(Color.secondary)
             Toggle("Spoken punctuation (\"comma\", \"new line\")", isOn: $spokenPunctuation)
+            NavigationLink {
+                CleanupLabView(initialRaw: dictation.lastRaw)
+            } label: {
+                Label("Test cleanup", systemImage: "wand.and.stars")
+            }
         }
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))

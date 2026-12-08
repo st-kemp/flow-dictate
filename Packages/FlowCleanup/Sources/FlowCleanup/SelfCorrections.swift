@@ -1,26 +1,46 @@
 // Spoken self-corrections: "meet Monday no wait make that Tuesday" -> "meet Tuesday",
 // "buy milk. scratch that. buy eggs" -> "buy eggs".
+//
+// These rules are a safety net under the on-device model, so they are deliberately bounded: a
+// correction only ever removes a small span (the corrected value, the last few words, or one
+// clause), never a greeting, and never the whole message. When a correction can't be placed with
+// confidence the text is left alone (the marker words are dropped only for unmistakable markers
+// like "no wait").
 
 enum SelfCorrections {
-    private enum Strength { case strong, needsPause, iMean, sorry }
+    /// Words before a mid-sentence replacement marker that may be corrected.
+    static let replaceWindow = 8
+    /// Words of the previous sentence that may be corrected when the marker starts a new sentence.
+    static let sentenceWindow = 20
+    /// Most words "scratch that" may remove when it lands on a clause start.
+    static let scratchWindow = 16
+
+    private enum Strength { case strong, needsPause, actuallyMakeThat, makeThat, iMean, sorry }
     private struct Marker {
         let words: [String]
         let strength: Strength
     }
+    private struct Hit {
+        var length: Int
+        /// Only apply when the words after the marker clearly line up with words before it.
+        var needsAlignment: Bool
+        /// Unmistakable marker: if nothing can be aligned, drop the marker words and keep the rest.
+        var dropMarkerIfUnsure: Bool
+    }
 
     private static let deletion: [[String]] = [["scratch", "that"], ["delete", "that"], ["strike", "that"]]
 
-    /// Longest first. Weak markers only count when set off by a pause so normal speech is left alone.
+    /// Longest first.
     private static let replacement: [Marker] = [
         Marker(words: ["no", "wait", "make", "that"], strength: .strong),
         Marker(words: ["no", "wait", "i", "mean"], strength: .strong),
-        Marker(words: ["actually", "make", "that"], strength: .needsPause),
         Marker(words: ["no", "wait"], strength: .strong),
+        Marker(words: ["actually", "make", "that"], strength: .actuallyMakeThat),
         Marker(words: ["wait", "no"], strength: .needsPause),
         Marker(words: ["actually", "no"], strength: .needsPause),
         Marker(words: ["no", "actually"], strength: .needsPause),
         Marker(words: ["or", "rather"], strength: .needsPause),
-        Marker(words: ["make", "that"], strength: .needsPause),
+        Marker(words: ["make", "that"], strength: .makeThat),
         Marker(words: ["i", "mean"], strength: .iMean),
         Marker(words: ["sorry"], strength: .sorry),
     ]
@@ -29,9 +49,34 @@ enum SelfCorrections {
     private static let iMeanBlockers: Set<String> = ["what", "you", "do", "don't", "didn't", "did", "does", "i", "said", "really", "if"]
     private static let sorryBlockers: Set<String> = [
         "i'm", "im", "am", "so", "very", "really", "be", "feel", "felt", "was", "were", "is", "are", "say", "said",
-        "i", "we", "you", "they", "he", "she", "too", "it's", "not",
+        "i", "we", "you", "they", "he", "she", "too", "it's", "not", "saying", "sincerely", "truly",
     ]
-    private static let sorryNextBlockers: Set<String> = ["about", "for", "to", "but", "that", "i", "we"]
+    private static let sorryNextBlockers: Set<String> = ["about", "for", "to", "but", "that", "i", "we", "if", "and"]
+    /// "I'll actually make that cake": "actually make that" after these is a plain verb phrase.
+    private static let modalBlockers: Set<String> = [
+        "i", "i'll", "i'd", "we", "we'll", "you", "you'll", "they", "he", "she", "will", "can", "could", "would",
+        "should", "to", "gonna", "might", "must", "let's", "did", "didn't", "never",
+    ]
+    /// "I need to scratch that itch": "scratch that" after these is a plain verb phrase.
+    private static let scratchBlockers: Set<String> = [
+        "to", "will", "can", "could", "would", "should", "i'll", "we'll", "gonna", "not", "don't", "didn't",
+        "just", "please", "must", "might", "you", "i", "we", "they",
+    ]
+
+    /// Words that usually start a new clause; corrections and "scratch that" never reach past them.
+    static let clauseStarters: Set<String> = [
+        "i", "i'll", "i'm", "i'd", "i've", "we", "we'll", "we're", "we've", "we'd", "let's", "you", "you'll",
+        "you're", "he", "he's", "she", "she's", "they", "they're", "it's", "there's", "please", "also", "so",
+        "but", "and", "then", "actually", "maybe", "anyway",
+    ]
+    /// Function words: never treated as "the word being corrected" on their own.
+    static let functionWords: Set<String> = [
+        "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "from", "by", "and", "or", "but", "so",
+        "is", "are", "was", "were", "be", "it", "this", "that", "my", "your", "our", "his", "her", "their", "i",
+        "we", "you", "they", "he", "she", "me", "us", "them", "if", "as", "just", "about", "around", "up",
+    ]
+    private static let softeners: Set<String> = ["just", "only", "actually", "maybe", "probably", "really", "like"]
+    private static let greetings: Set<String> = ["hi", "hey", "hello", "dear", "yo", "hiya", "howdy"]
 
     /// Function words that only look capitalized because the recognizer started a sentence at the marker.
     private static let commonLowercase: Set<String> = [
@@ -47,108 +92,287 @@ enum SelfCorrections {
         while i < t.count, budget > 0 {
             budget -= 1
             if deletion.contains(where: { Match.words($0, t, i) }) {
-                let start = clauseStart(t, before: i)
-                t.removeSubrange(start..<(i + 2))
-                i = start
+                if let resume = scratch(&t, at: i) {
+                    i = resume
+                } else {
+                    i += 2
+                }
                 continue
             }
-            if let m = replacementMarkerLength(t, at: i), let resume = replace(&t, markerAt: i, length: m) {
-                i = resume
-                continue
+            if let hit = marker(t, at: i) {
+                if i == 0 {
+                    if hit.dropMarkerIfUnsure {
+                        // A leading "no wait" has nothing to correct.
+                        t.removeSubrange(0..<min(hit.length, t.count))
+                        continue
+                    }
+                } else if let resume = correct(&t, markerAt: i, hit: hit) {
+                    i = resume
+                    continue
+                }
             }
             i += 1
         }
         return t
     }
 
-    /// Start of the clause a marker at i refers to: the current sentence, or the previous one if the
-    /// marker begins a new sentence.
-    static func clauseStart(_ t: [Token], before i: Int) -> Int {
-        guard i > 0 else { return 0 }
+    // MARK: - Spans
+
+    /// First index of the sentence (or line) that contains index i.
+    static func sentenceStart(_ t: [Token], containing i: Int) -> Int {
         var j = i - 1
-        if t[j].endsSentence { j -= 1 }
         while j >= 0 && !t[j].endsSentence { j -= 1 }
         return j + 1
     }
 
-    private static func replacementMarkerLength(_ t: [Token], at i: Int) -> Int? {
-        guard i > 0 else { return nil }
+    /// Tokens of an opening greeting ("Hi Sarah", "Good morning everyone") that corrections must never remove.
+    static func greetingFloor(_ t: [Token]) -> Int {
+        guard let first = t.first else { return 0 }
+        var n = 0
+        if greetings.contains(first.key) {
+            n = 1
+        } else if first.key == "good", t.count > 1, ["morning", "afternoon", "evening"].contains(t[1].key) {
+            n = 2
+        } else {
+            return 0
+        }
+        if n < t.count, !t[n - 1].endsSentence, !t[n - 1].hasPause {
+            let next = t[n]
+            if !functionWords.contains(next.key), !clauseStarters.contains(next.key), !softeners.contains(next.key),
+               !["so", "um", "uh", "okay", "ok", "just", "quick"].contains(next.key) {
+                n += 1
+            }
+        }
+        return min(n, t.count)
+    }
+
+    /// The words after a marker, up to the end of their sentence (at most limit words).
+    private static func repair(_ t: [Token], from s: Int, limit: Int = 6) -> [Token] {
+        var out: [Token] = []
+        var j = s
+        while j < t.count, out.count < limit {
+            out.append(t[j])
+            if t[j].endsSentence { break }
+            j += 1
+        }
+        return out
+    }
+
+    private static func lastIndex(_ t: [Token], in range: Range<Int>, _ pred: (Token) -> Bool) -> Int? {
+        guard !range.isEmpty else { return nil }
+        for k in range.reversed() where pred(t[k]) { return k }
+        return nil
+    }
+
+    /// Where the words after a marker line up with the words before it: the first index to delete, or a value
+    /// swapped in place ("about fifty of them actually make that sixty").
+    private enum Alignment { case deleteFrom(Int), swapped(resume: Int) }
+
+    private static func align(_ t: inout [Token], window: Range<Int>, markerAt i: Int, markerEnd mEnd: Int) -> Alignment? {
+        let rep = repair(t, from: mEnd)
+        guard let r0 = rep.first else { return nil }
+        // 1. Restart from a repeated word: "meet at 5 no wait at 6", "seven no wait seven thirty".
+        if let k = lastIndex(t, in: window, { $0.key == r0.key }) { return .deleteFrom(k) }
+        // 2. Same kind of value: "for four no wait five people", "49 dollars no wait 59 dollars".
+        if let cls = WordClass.of(r0.key), let k = lastIndex(t, in: window, { WordClass.of($0.key) == cls }) {
+            let between = Array(t[(k + 1)..<i]).map(\.key)
+            let after = rep.dropFirst().map(\.key)
+            if between.isEmpty || Array(after.prefix(between.count)) == between {
+                return .deleteFrom(k) // the repair restates the units: replace the whole value
+            }
+            if between.count <= 4 {
+                // "two coffees, make that three" / "about fifty of them, actually make that sixty"
+                t[k].core = r0.core
+                if !r0.lead.isEmpty { t[k].lead = r0.lead }
+                t[i - 1].trail = Punct.stripped(t[i - 1].trail) + Punct.enders(r0.trail) + Punct.newlines(r0.trail)
+                t.removeSubrange(i..<(mEnd + 1))
+                return .swapped(resume: window.lowerBound)
+            }
+        }
+        // 3. A later content word lines up: "12 oak street no wait 14 oak street", "milk ... scratch that just milk".
+        if rep.count > 1 {
+            for j in 1..<min(3, rep.count) {
+                if rep[j - 1].endsSentence { break }
+                let key = rep[j].key
+                guard !functionWords.contains(key), !clauseStarters.contains(key) else { continue }
+                if let k = lastIndex(t, in: window, { $0.key == key }) {
+                    let offset = rep[0..<j].filter { !softeners.contains($0.key) }.count
+                    return .deleteFrom(max(window.lowerBound, k - offset))
+                }
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Replacement markers
+
+    private static func marker(_ t: [Token], at i: Int) -> Hit? {
         for m in replacement where Match.words(m.words, t, i) {
             let last = i + m.words.count - 1
             guard last + 1 < t.count else { continue }
+            var length = m.words.count
+            if t[last + 1].key == "actually", last + 2 < t.count { length += 1 } // "no wait, actually, ..."
+            if i == 0 {
+                if m.strength == .strong { return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: true) }
+                continue
+            }
             let prev = t[i - 1]
             let pause = prev.hasPause || t[last].hasPause
             switch m.strength {
             case .strong:
                 if noWaitBlockers.contains(prev.key) && !pause { continue }
+                return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: true)
             case .needsPause:
                 if !pause { continue }
+                return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: false)
+            case .actuallyMakeThat:
+                if !pause && modalBlockers.contains(prev.key) { continue }
+                return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: true)
+            case .makeThat:
+                if pause { return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: false) }
+                if modalBlockers.contains(prev.key) { continue }
+                return Hit(length: length, needsAlignment: true, dropMarkerIfUnsure: false)
             case .iMean:
-                if prev.endsSentence || !prev.hasPause || iMeanBlockers.contains(prev.key) { continue }
+                if prev.endsSentence || iMeanBlockers.contains(prev.key) { continue }
+                return Hit(length: length, needsAlignment: !prev.hasPause, dropMarkerIfUnsure: false)
             case .sorry:
-                if !t[i].trail.contains(",") || !prev.hasPause || sorryBlockers.contains(prev.key)
-                    || sorryNextBlockers.contains(t[i + 1].key) { continue }
+                if prev.endsSentence || sorryBlockers.contains(prev.key) || sorryNextBlockers.contains(t[i + 1].key) { continue }
+                let paused = t[i].trail.contains(",") && prev.hasPause
+                return Hit(length: length, needsAlignment: !paused, dropMarkerIfUnsure: false)
             }
-            return m.words.count
         }
         return nil
     }
 
-    /// Replaces the corrected part of the clause before the marker with the words after it.
-    /// Returns where to resume scanning, or nil if this is not a usable correction.
-    private static func replace(_ t: inout [Token], markerAt i: Int, length m: Int) -> Int? {
-        let start = clauseStart(t, before: i)
-        var clause = Array(t[start..<i])
-        guard !clause.isEmpty else { return nil }
-        var end = i + m
-        while end < t.count, !t[end].endsSentence { end += 1 }
-        end = min(end + 1, t.count)
-        var repl = Array(t[(i + m)..<end])
-        guard !repl.isEmpty else { return nil }
-
-        clause[clause.count - 1].trail = Punct.stripped(clause[clause.count - 1].trail)
-        if commonLowercase.contains(repl[0].key) { repl[0].core = repl[0].core.lowercased() }
-
-        let newClause: [Token]
-        if let k = clause.lastIndex(where: { $0.key == repl[0].key }) {
-            // "meet at 5 no wait at 6": restart from the repeated word.
-            newClause = Array(clause[..<k]) + repl
-        } else if repl.count == 1, let cls = WordClass.of(repl[0].key),
-                  let k = clause.lastIndex(where: { WordClass.of($0.key) == cls }), k < clause.count - 1 {
-            // "two coffees, make that three": swap the word of the same kind in place.
-            var c = clause
-            c[k].core = repl[0].core
-            c[c.count - 1].trail += Punct.enders(repl[0].trail) + Punct.newlines(repl[0].trail)
-            newClause = c
-        } else if repl.count <= 3 {
-            // Short fix replaces the last word: "meet Monday no wait Tuesday".
-            newClause = Array(clause.dropLast()) + repl
+    /// Applies a replacement marker at i. Returns where to resume scanning, or nil to leave it alone.
+    private static func correct(_ t: inout [Token], markerAt i: Int, hit: Hit) -> Int? {
+        let mEnd = i + hit.length
+        guard mEnd < t.count else { return nil }
+        let floor = greetingFloor(t)
+        let s: Int
+        if t[i - 1].endsSentence {
+            // The marker starts a new sentence: it corrects the previous sentence.
+            s = max(sentenceStart(t, containing: i - 1), floor, i - sentenceWindow)
         } else {
-            // Long restatement replaces the whole clause.
-            newClause = repl
+            s = max(sentenceStart(t, containing: i), floor, i - replaceWindow)
         }
-        t.replaceSubrange(start..<end, with: newClause)
-        return start
+        guard s < i else {
+            if hit.dropMarkerIfUnsure { t.removeSubrange(i..<mEnd); return i }
+            return nil
+        }
+        let window = s..<i
+        let pauseBefore = t[i - 1].trail.contains(",")
+
+        if let a = align(&t, window: window, markerAt: i, markerEnd: mEnd) {
+            switch a {
+            case .swapped(let resume):
+                return resume
+            case .deleteFrom(let k):
+                t.removeSubrange(k..<mEnd)
+                lowercaseCommon(&t, at: k)
+                return window.lowerBound
+            }
+        }
+        if hit.needsAlignment { return nil }
+
+        // Nothing lines up. Swap just the last word when it is a content word and the repair is not a new clause:
+        // "flying to Boston no wait Chicago on Friday". Otherwise keep everything and drop only an unmistakable marker.
+        let last = t[i - 1]
+        let r0 = t[mEnd]
+        if !last.endsSentence, !functionWords.contains(last.key), !clauseStarters.contains(r0.key),
+           !functionWords.contains(r0.key) {
+            t.removeSubrange((i - 1)..<mEnd)
+            let k = i - 1
+            if pauseBefore, t[k].trail == ",", k + 1 < t.count, functionWords.contains(t[k + 1].key) {
+                t[k].trail = "" // "Boston, no wait, Chicago, on Friday" -> "Chicago on Friday"
+            }
+            lowercaseCommon(&t, at: k)
+            return window.lowerBound
+        }
+        if hit.dropMarkerIfUnsure {
+            t.removeSubrange(i..<mEnd)
+            return i
+        }
+        return nil
+    }
+
+    private static func lowercaseCommon(_ t: inout [Token], at k: Int) {
+        guard k < t.count, k > 0, !t[k - 1].endsSentence else { return }
+        if commonLowercase.contains(t[k].key) { t[k].core = t[k].core.lowercased() }
+    }
+
+    // MARK: - "scratch that"
+
+    /// Applies "scratch that" at i. Returns where to resume, or nil to leave it alone.
+    private static func scratch(_ t: inout [Token], at i: Int) -> Int? {
+        let mEnd = i + 2
+        if i == 0 {
+            guard mEnd < t.count else { return nil }
+            t.removeSubrange(0..<mEnd)
+            return 0
+        }
+        let floor = greetingFloor(t)
+        var start: Int?
+        if t[i - 1].endsSentence {
+            // "Buy milk. Scratch that." removes the previous sentence (or line).
+            let s = max(sentenceStart(t, containing: i - 1), floor)
+            if i - s <= sentenceWindow { start = s }
+        } else {
+            if scratchBlockers.contains(t[i - 1].key) { return nil }
+            let ss = max(sentenceStart(t, containing: i), floor)
+            var scratchCopy = t
+            if ss < i, case .deleteFrom(let k)? = align(&scratchCopy, window: max(ss, i - replaceWindow)..<i, markerAt: i, markerEnd: mEnd) {
+                start = k
+            } else {
+                // The nearest clause start: "thanks for the update i'll review it tomorrow scratch that".
+                let lo = max(ss, i - scratchWindow)
+                if lo < i {
+                    for c in (lo..<i).reversed() where c == ss || clauseStarters.contains(t[c].key) {
+                        var c = c
+                        // "i also need to ..." starts at "i", not "also".
+                        while c - 1 >= lo, !t[c - 1].endsSentence, clauseStarters.contains(t[c - 1].key) { c -= 1 }
+                        start = c
+                        break
+                    }
+                }
+            }
+        }
+        guard let s = start, s < i else { return nil }
+        // Never wipe the whole message.
+        if s == 0 && mEnd >= t.count { return nil }
+        Edit.remove(&t, s..<mEnd)
+        if s < t.count { lowercaseCommon(&t, at: s) }
+        return s
     }
 }
 
 enum WordClass: Equatable {
-    case weekday, month, number, timeOfDay
+    case weekday, month, number, ordinal, timeOfDay
 
-    private static let weekdays: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow", "yesterday"]
-    private static let months: Set<String> = ["january", "february", "april", "june", "july", "august", "september", "october", "november", "december"]
-    private static let numbers: Set<String> = [
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-        "fifteen", "twenty", "thirty", "forty", "fifty", "hundred", "thousand",
+    static let weekdays: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow", "yesterday", "tonight"]
+    static let months: Set<String> = ["january", "february", "april", "june", "july", "august", "september", "october", "november", "december"]
+    static let numberWords: Set<String> = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+        "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "half", "dozen",
     ]
-    private static let times: Set<String> = ["morning", "afternoon", "evening", "tonight", "noon", "midnight"]
+    static let ordinals: Set<String> = [
+        "first", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
+        "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth",
+        "nineteenth", "twentieth", "thirtieth",
+    ]
+    private static let times: Set<String> = ["morning", "afternoon", "evening", "noon", "midnight"]
 
     static func of(_ key: String) -> WordClass? {
         if weekdays.contains(key) { return .weekday }
         if months.contains(key) { return .month }
         if times.contains(key) { return .timeOfDay }
-        if numbers.contains(key) { return .number }
-        if let f = key.first, f.isNumber { return .number }
+        if numberWords.contains(key) { return .number }
+        if ordinals.contains(key) { return .ordinal }
+        if let f = key.first, f.isNumber {
+            if ["st", "nd", "rd", "th"].contains(where: { key.hasSuffix($0) }) { return .ordinal }
+            return .number
+        }
         return nil
     }
 }
