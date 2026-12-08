@@ -34,6 +34,10 @@ final class DictationController: ObservableObject {
     @Published private(set) var liveText = ""
     @Published private(set) var finalText = ""
     @Published private(set) var usedAIPolish = false
+    /// The last raw transcript and the rules-only result, for the raw vs cleaned comparison.
+    @Published private(set) var lastRaw = ""
+    @Published private(set) var lastRulesText = ""
+    @Published private(set) var lastAIStatus = ""
     @Published var errorMessage: String?
 
     private let engine = AVAudioEngine()
@@ -155,6 +159,9 @@ final class DictationController: ObservableObject {
         )
         finalText = result.text
         usedAIPolish = result.usedAI
+        lastRaw = raw
+        lastRulesText = result.rulesText
+        lastAIStatus = result.aiStatus
         if result.text.isEmpty {
             errorMessage = "Didn't catch anything. Try again."
         } else {

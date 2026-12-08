@@ -27,7 +27,11 @@ public enum TextCleaner {
     /// Cleans a raw transcript: spoken punctuation, fillers, self-corrections, stutters, formatting.
     public static func clean(_ raw: String, options: CleanupOptions = CleanupOptions()) -> String {
         var tokens = Tokenizer.tokenize(raw)
-        if options.spokenPunctuation { tokens = SpokenPunctuation.apply(tokens) }
+        if options.spokenPunctuation {
+            tokens = SpokenPunctuation.apply(tokens)
+            tokens = Addresses.apply(tokens)
+            tokens = Lists.apply(tokens)
+        }
         if options.removeFillers { tokens = Fillers.remove(tokens) }
         if options.applySelfCorrections { tokens = SelfCorrections.apply(tokens) }
         if options.collapseRepeats { tokens = Repeats.collapse(tokens) }
@@ -42,6 +46,8 @@ struct Token: Equatable {
     var lead: String
     var core: String
     var trail: String
+    /// Emails and URLs: rendered exactly as built (no capitalization).
+    var verbatim: Bool = false
 
     var key: String { core.lowercased() }
     var endsSentence: Bool { trail.contains(where: { Punct.sentenceEnders.contains($0) || $0 == "\n" }) }
@@ -115,29 +121,103 @@ enum Edit {
 // MARK: - Output formatting
 
 enum Formatter {
+    /// Weekdays and months are always capitalized. "may" and "march" are left alone ("march" only after "in", "from"...).
+    static let properNouns: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "january", "february", "april", "june", "july", "august", "september", "october", "november", "december",
+    ]
+    static let beforeMonth: Set<String> = ["in", "from", "to", "until", "since", "by", "early", "late", "mid", "of", "next", "last", "this", "through"]
+
     static func render(_ tokens: [Token], ensureTerminalPunctuation: Bool) -> String {
         var out = ""
         var capitalizeNext = true
+        var prevKey = ""
         for token in tokens {
             var core = token.core
             let key = token.key
-            if key == "i" || key.hasPrefix("i'") || key.hasPrefix("i’") { core = "I" + core.dropFirst() }
-            if capitalizeNext { core = capitalizedFirst(core) }
+            if !token.verbatim {
+                if key == "i" || key.hasPrefix("i'") || key.hasPrefix("i’") { core = "I" + core.dropFirst() }
+                if properNouns.contains(key) || (key == "march" && beforeMonth.contains(prevKey)) { core = capitalizedFirst(core) }
+                if capitalizeNext { core = capitalizedFirst(core) }
+            }
             let trail = normalized(token.trail)
             if !out.isEmpty, out.last != "\n" { out += " " }
             out += token.lead + core + trail
             capitalizeNext = trail.contains(where: { Punct.sentenceEnders.contains($0) || $0 == "\n" })
+            prevKey = key
         }
         out = trimmed(out)
-        if ensureTerminalPunctuation, let last = out.last {
-            if Punct.soft.contains(last) {
-                out.removeLast()
-                out += "."
-            } else if last.isLetter || last.isNumber {
-                out += "."
+        if ensureTerminalPunctuation { out = terminated(out) }
+        return out
+    }
+
+    static func isListLine(_ line: Substring) -> Bool {
+        if line.hasPrefix("- ") { return true }
+        let digits = line.prefix(while: { $0.isNumber })
+        return !digits.isEmpty && line.dropFirst(digits.count).hasPrefix(". ")
+    }
+
+    /// Adds the final period (or question mark) unless the text ends a list, a line-per-item note or a sign-off.
+    static func terminated(_ text: String) -> String {
+        guard let last = text.last else { return text }
+        var out = text
+        if Punct.soft.contains(last) {
+            out.removeLast()
+            if out.last.map({ $0.isLetter || $0.isNumber }) != true { return out }
+        } else if !(last.isLetter || last.isNumber) {
+            return out
+        }
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false)
+        let lastLine = lines.last ?? Substring(out)
+        if lines.count >= 2 {
+            let prevLine = lines[lines.count - 2]
+            if isListLine(lastLine) {
+                // Match the other items: periods only if they have them.
+                let others = lines.dropLast().filter { isListLine($0) }
+                if let o = others.last, let e = o.last, Punct.sentenceEnders.contains(e) { return out + "." }
+                return out
+            }
+            let words = lastLine.split(separator: " ").count
+            if prevLine.last == ",", words <= 3 { return out }                   // "Best,\nStephen"
+            if !prevLine.isEmpty, let e = prevLine.last, !Punct.sentenceEnders.contains(e), prevLine.last != ":" {
+                return out                                                       // "Add eggs\nAdd milk\nAdd bread"
             }
         }
-        return out
+        return out + (isQuestion(lastSentence(of: out)) ? "?" : ".")
+    }
+
+    static func lastSentence(of text: String) -> Substring {
+        var s = Substring(text)
+        if let idx = text.lastIndex(where: { Punct.sentenceEnders.contains($0) || $0 == "\n" }) {
+            s = text[text.index(after: idx)...]
+        }
+        return s
+    }
+
+    static let whWords: Set<String> = ["what", "when", "where", "who", "why", "how", "which"]
+    static let whNext: Set<String> = ["is", "are", "was", "were", "do", "does", "did", "time", "can", "could", "would", "will", "should", "about", "if", "else", "happened", "happens", "kind", "much", "many", "long", "far", "often", "day"]
+    static let auxWords: Set<String> = ["can", "could", "would", "will", "do", "does", "did", "is", "are", "was", "were", "should", "shall", "have", "has", "am", "isn't", "aren't", "don't", "doesn't", "didn't", "won't", "can't", "couldn't", "wouldn't", "shouldn't"]
+    static let subjects: Set<String> = ["i", "you", "we", "they", "he", "she", "it", "there", "this", "that", "the", "anyone", "anybody", "everyone", "someone", "somebody", "your", "my", "our", "his", "her", "their"]
+
+    /// "what time is the meeting", "can you send me the file", "do you like sushi or pizza".
+    static func isQuestion(_ sentence: Substring) -> Bool {
+        let words = sentence.split(separator: " ").map { w in
+            String(w.lowercased().filter { $0.isLetter || $0 == "'" || $0 == "’" })
+        }.filter { !$0.isEmpty }
+        guard words.count >= 3 else { return false }
+        var w = words
+        if ["so", "and", "but", "okay", "ok", "also", "hey"].contains(w[0]) { w.removeFirst() }
+        guard w.count >= 2 else { return false }
+        if ["what's", "where's", "when's", "who's", "how's"].contains(w[0]) { return true }
+        if whWords.contains(w[0]) { return whNext.contains(w[1]) }
+        if auxWords.contains(w[0]) {
+            // "Do the dishes" is an instruction; "Is the meeting at 3" is a question.
+            if ["do", "does", "did", "have", "has", "don't", "doesn't", "didn't"].contains(w[0]) {
+                return subjects.contains(w[1]) && !["the", "this", "that", "your", "my", "our", "his", "her", "their"].contains(w[1])
+            }
+            return subjects.contains(w[1])
+        }
+        return false
     }
 
     /// Collapses runs like ",." -> "." and ",," -> ",".
