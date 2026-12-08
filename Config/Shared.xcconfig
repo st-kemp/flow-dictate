@@ -1,0 +1,6 @@
+// The one place to change identifiers.
+// BUNDLE_ID_BASE: app bundle id. The keyboard is BUNDLE_ID_BASE.keyboard.
+// If Sideloadly says the id is taken, change only this line (e.g. add your initials).
+BUNDLE_ID_BASE = com.stephenkemp.flowdictate
+APP_GROUP_ID = group.$(BUNDLE_ID_BASE)
+URL_SCHEME = flowdictate

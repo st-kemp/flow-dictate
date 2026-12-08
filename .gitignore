@@ -1,0 +1,8 @@
+FlowDictate.xcodeproj/
+DerivedData/
+.build/
+.swiftpm/
+*.ipa
+*.xcarchive
+xcuserdata/
+.DS_Store

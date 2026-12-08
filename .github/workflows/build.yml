@@ -1,0 +1,86 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    # macos-15 images ship several Xcodes including Xcode 26 (iOS 26 SDK, needed for Foundation Models).
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest stable Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -E 'Xcode_[0-9.]+\.app$' | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Cleanup unit tests
+        run: swift test --package-path Packages/FlowCleanup
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project FlowDictate.xcodeproj \
+            -scheme FlowDictate \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/FlowDictate.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E 'error:|warning:|ARCHIVE' || true
+          test -d "$RUNNER_TEMP/FlowDictate.xcarchive/Products/Applications/FlowDictate.app"
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/FlowDictate.xcarchive/Products/Applications/FlowDictate.app"
+          test -d "$APP/PlugIns/FlowKeyboard.appex" || { echo "Keyboard extension missing from app bundle"; exit 1; }
+
+          # 1) Plain unsigned IPA.
+          mkdir -p "$RUNNER_TEMP/unsigned/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/unsigned/Payload/"
+          (cd "$RUNNER_TEMP/unsigned" && zip -qry "$GITHUB_WORKSPACE/FlowDictate-unsigned.ipa" Payload)
+
+          # 2) Same app with an ad-hoc signature that carries the App Group entitlement, so
+          #    re-signing tools (Sideloadly) can see it and register the group. Recommended one.
+          GROUP=$(/usr/libexec/PlistBuddy -c "Print :FDAppGroupID" "$APP/Info.plist")
+          cat > "$RUNNER_TEMP/entitlements.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>com.apple.security.application-groups</key><array><string>$GROUP</string></array>
+          </dict></plist>
+          EOF
+          mkdir -p "$RUNNER_TEMP/adhoc/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/adhoc/Payload/"
+          A="$RUNNER_TEMP/adhoc/Payload/FlowDictate.app"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/entitlements.plist" "$A/PlugIns/FlowKeyboard.appex"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/entitlements.plist" "$A"
+          (cd "$RUNNER_TEMP/adhoc" && zip -qry "$GITHUB_WORKSPACE/FlowDictate.ipa" Payload)
+          ls -la *.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlowDictate-ipa
+          path: |
+            FlowDictate.ipa
+            FlowDictate-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log

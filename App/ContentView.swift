@@ -1,0 +1,127 @@
+import SwiftUI
+import UIKit
+
+struct ContentView: View {
+    @EnvironmentObject private var dictation: DictationController
+    @AppStorage(Prefs.aiPolish) private var aiPolish = true
+    @AppStorage(Prefs.spokenPunctuation) private var spokenPunctuation = true
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    transcript
+                    recordButton
+                    if let message = dictation.errorMessage {
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(Color.red)
+                    }
+                    if dictation.phase == .idle && !dictation.finalText.isEmpty {
+                        returnHint
+                    }
+                    settings
+                    SetupGuide()
+                }
+                .padding()
+            }
+            .navigationTitle("Flow Dictate")
+        }
+        .onChange(of: dictation.finalText) { _, _ in copied = false }
+    }
+
+    private var displayText: String {
+        if dictation.phase == .idle && !dictation.finalText.isEmpty { return dictation.finalText }
+        return dictation.liveText
+    }
+
+    private var headerTitle: String {
+        switch dictation.phase {
+        case .listening: return "Listening… you can switch apps, it keeps going"
+        case .processing: return "Cleaning up…"
+        case .idle:
+            if dictation.finalText.isEmpty { return "Ready" }
+            return dictation.usedAIPolish ? "Cleaned up with Apple Intelligence" : "Cleaned up"
+        }
+    }
+
+    private var transcript: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(headerTitle)
+                .font(.caption)
+                .foregroundStyle(Color.secondary)
+            Text(displayText.isEmpty ? "Tap Dictate and start talking." : displayText)
+                .font(.title3)
+                .foregroundStyle(displayText.isEmpty ? Color.secondary : Color.primary)
+                .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
+                .textSelection(.enabled)
+        }
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var recordButton: some View {
+        let listening = dictation.phase == .listening
+        return Button {
+            dictation.toggle()
+        } label: {
+            Label(listening ? "Stop" : "Dictate", systemImage: listening ? "stop.fill" : "mic.fill")
+                .font(.title2.bold())
+                .frame(maxWidth: .infinity, minHeight: 56)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(listening ? Color.red : Color.accentColor)
+        .disabled(dictation.phase == .processing)
+    }
+
+    private var returnHint: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Copied and ready to insert", systemImage: "checkmark.circle.fill")
+                .font(.headline)
+                .foregroundStyle(Color.green)
+            Text("Go back by tapping the ◀︎ app name at the top-left of the status bar (or swipe right along the bottom edge). The Flow keyboard inserts the text automatically, or tap Insert last / paste.")
+                .font(.callout)
+            Button {
+                UIPasteboard.general.string = dictation.finalText
+                copied = true
+            } label: {
+                Label(copied ? "Copied" : "Copy again", systemImage: "doc.on.doc")
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("AI polish (Apple Intelligence)", isOn: $aiPolish)
+            Text(LLMPolisher.isAvailable
+                 ? "On-device model available."
+                 : "Needs iOS 26 with Apple Intelligence turned on. Rule-based cleanup is used otherwise.")
+                .font(.caption)
+                .foregroundStyle(Color.secondary)
+            Toggle("Spoken punctuation (\"comma\", \"new line\")", isOn: $spokenPunctuation)
+        }
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+struct SetupGuide: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Set up the keyboard").font(.headline)
+            Text("1. Settings › General › Keyboard › Keyboards › Add New Keyboard › Flow.")
+            Text("2. Tap Flow and turn on Allow Full Access (needed for the clipboard fallback).")
+            Text("3. In any app, hold or tap 🌐 to switch to Flow, then tap Dictate.")
+            Text("4. Talk, swipe back to your app, tap Stop & insert on the keyboard (or Stop here and go back).")
+        }
+        .font(.callout)
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
