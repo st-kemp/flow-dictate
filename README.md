@@ -1,6 +1,6 @@
 # Flow Dictate
 
-A free, personal smart-dictation app for iPhone (in the spirit of Wispr Flow): a custom keyboard with a mic button, live Apple speech recognition, rule-based cleanup (fillers, stutters, "no wait / scratch that" corrections), and an optional on-device Apple Intelligence polish on iOS 26.
+A free, personal smart-dictation app for iPhone that works better than the built-in phone dictation: a custom keyboard with a mic button, live Apple speech recognition, rule-based cleanup (fillers, stutters, "no wait / scratch that" corrections), and an optional on-device Apple Intelligence polish on iOS 26.
 
 Built without a Mac: the Xcode project is generated and compiled on free GitHub Actions macOS runners, and the IPA is sideloaded from Windows with Sideloadly.
 
