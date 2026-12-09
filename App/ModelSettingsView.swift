@@ -30,14 +30,13 @@ struct OnboardModelSection: View {
     @ViewBuilder private var statusRow: some View {
         switch downloader.state(model) {
         case .missing:
-            Label("Not downloaded (" + model.sizeText + "). Rules are used until it is.", systemImage: "arrow.down.circle")
+            Label(missingText, systemImage: "arrow.down.circle")
         case .paused:
             Label("Paused. Resume continues where it stopped.", systemImage: "pause.circle")
         case .downloading(let f, let received):
             VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: f)
-                Text("Downloading " + ByteCountFormatter.string(fromByteCount: received, countStyle: .file) + " of " + model.sizeText
-                     + " (" + String(Int(f * 100)) + "%)").font(.caption)
+                Text(progressText(f, received)).font(.caption)
             }
         case .verifying(let f):
             VStack(alignment: .leading, spacing: 4) {
@@ -45,12 +44,29 @@ struct OnboardModelSection: View {
                 Text("Verifying checksum (SHA-256)…").font(.caption)
             }
         case .ready:
-            Label(LlamaRunner.isCompiledIn ? "Ready (verified)" : "Downloaded, but this build has no llama.cpp (Simulator)",
-                  systemImage: "checkmark.circle.fill").foregroundStyle(Color.green)
+            Label(readyText, systemImage: "checkmark.circle.fill").foregroundStyle(Color.green)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(Color.orange)
         }
     }
+
+    private var missingText: String {
+        let size: String = model.sizeText
+        return "Not downloaded (" + size + "). Rules are used until it is."
+    }
+
+    private var readyText: String {
+        LlamaRunner.isCompiledIn ? "Ready (verified)" : "Downloaded, but this build has no llama.cpp (Simulator)"
+    }
+
+    private func progressText(_ f: Double, _ received: Int64) -> String {
+        let got: String = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
+        let total: String = model.sizeText
+        let percent: String = String(Int(f * 100))
+        return "Downloading " + got + " of " + total + " (" + percent + "%)"
+    }
+
+    private var downloadTitle: String { "Download " + model.sizeText }
 
     @ViewBuilder private var buttons: some View {
         switch downloader.state(model) {
@@ -65,7 +81,7 @@ struct OnboardModelSection: View {
                 .accessibilityIdentifier("downloadModel")
             Button("Delete partial download", role: .destructive) { downloader.delete(model) }
         case .missing, .failed:
-            Button("Download " + model.sizeText) { downloader.start(model, allowCellular: allowCellular) }
+            Button(downloadTitle) { downloader.start(model, allowCellular: allowCellular) }
                 .accessibilityIdentifier("downloadModel")
             Button("Import .gguf from Files") { importing = true }
         }
@@ -77,14 +93,17 @@ struct WhisperModelSection: View {
     @ObservedObject private var store = WhisperStore.shared
     let variant: WhisperVariant
 
+    private var downloadTitle: String { "Download " + variant.title }
+    private func percentText(_ f: Double) -> String { "Downloading Whisper model (" + String(Int(f * 100)) + "%)" }
+
     var body: some View {
         switch store.state(variant) {
         case .missing:
-            Button("Download " + variant.title) { Task { await store.download(variant) } }
+            Button(downloadTitle) { Task { await store.download(variant) } }
         case .downloading(let f):
             VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: f)
-                Text("Downloading Whisper model (" + String(Int(f * 100)) + "%)").font(.caption)
+                Text(percentText(f)).font(.caption)
             }
         case .loading:
             Label("Loading Whisper model…", systemImage: "hourglass")
@@ -103,12 +122,19 @@ struct OnboardingV4Sheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var downloader = ModelDownloader.shared
 
+    private var isReady: Bool { downloader.state(LLMModel.selected) == .ready }
+
+    private var sizeLine: String {
+        let size: String = LLMModel.selected.sizeText
+        return "It is a one-time download of about " + size + ". Wi-Fi is recommended. Until it finishes, the built-in rules clean up your text, so you can dictate right away."
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     Text("Flow Dictate 4 cleans up your dictation with a small language model that runs entirely on this iPhone: nothing leaves the phone.")
-                    Text("It is a one-time download of about " + LLMModel.selected.sizeText + ". Wi-Fi is recommended. Until it finishes, the built-in rules clean up your text, so you can dictate right away.")
+                    Text(sizeLine)
                         .foregroundStyle(Color.secondary)
                 }
                 Section("On-device model") {
@@ -122,7 +148,7 @@ struct OnboardingV4Sheet: View {
             .navigationTitle("Welcome to v4")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(downloader.state(LLMModel.selected) == .ready ? "Done" : "Later") { dismiss() }
+                    Button(isReady ? "Done" : "Later") { dismiss() }
                         .accessibilityIdentifier("onboardingDone")
                 }
             }

@@ -13,6 +13,12 @@ struct SettingsView: View {
     @AppStorage(Prefs.cleanupEngine) private var cleanupEngine = CleanupEngines.defaultID
     @AppStorage(Prefs.speechEngine) private var speechEngine = SpeechEngines.defaultID
 
+    private var cleanupFooter: String {
+        let onboard: String = CleanupEngines.onboardLLM.isAvailable ? "ready." : CleanupEngines.onboardLLM.unavailableReason
+        let apple: String = LLMPolisher.availabilityDescription
+        return "On-device model: " + onboard + " Apple Intelligence: " + apple + " Test Lab always runs every engine."
+    }
+
     var body: some View {
         Form {
             Section {
@@ -44,7 +50,7 @@ struct SettingsView: View {
             } header: {
                 Text("Cleanup")
             } footer: {
-                Text("On-device model: " + (CleanupEngines.onboardLLM.isAvailable ? "ready." : CleanupEngines.onboardLLM.unavailableReason) + " Apple Intelligence: " + LLMPolisher.availabilityDescription + " Test Lab always runs every engine.")
+                Text(cleanupFooter)
             }
 
             Section {
