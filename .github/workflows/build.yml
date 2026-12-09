@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     # macos-15 images ship several Xcodes including Xcode 26 (iOS 26 SDK, needed for Foundation Models).
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
