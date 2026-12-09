@@ -57,14 +57,9 @@ final class FlowDictateUITests: XCTestCase {
     }
 
     func test3_FlowKeyboard() {
-        // 1. Enable the keyboard in Settings.
+        // A. Add the keyboard (Full Access off) and look for it.
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.launch()
-        sleep(2)
-        var path: [String] = []
-        if tap(settings, "General") { path.append("General") }
-        if tap(settings, "Keyboard") { path.append("Keyboard") }
-        if tap(settings, "Keyboards") { path.append("Keyboards") }
+        let path = openKeyboardSettings(settings)
         snap("20-settings-keyboards")
         var added = false
         if tap(settings, "Add New Keyboard") {
@@ -73,60 +68,78 @@ final class FlowDictateUITests: XCTestCase {
             sleep(2)
             snap("22-after-adding-flow")
         }
+        note("Settings path: \(path); Flow added: \(added)")
+
+        let app = XCUIApplication()
+        let shownOff = showFlowKeyboard(app, tag: "a-fullaccess-off")
+        note("Full Access OFF: Flow keyboard visible: \(shownOff)")
+        if shownOff {
+            let insert = app.buttons["Insert last"]
+            insert.tap()
+            sleep(1)
+            snap("33-after-insert-last")
+            // Keyboard Dictate should open flowdictate://dictate and start listening.
+            let dictateButtons = app.buttons.matching(identifier: "Dictate").allElementsBoundByIndex.filter { $0.isHittable }
+            if let keyboardDictate = dictateButtons.max(by: { $0.frame.minY < $1.frame.minY }) {
+                keyboardDictate.tap()
+                for _ in 0..<3 { if acceptSystemAlert(timeout: 2) { sleep(1) } }
+                sleep(3)
+                snap("34-after-keyboard-dictate")
+                let started = app.buttons["Stop"].exists
+                note("Keyboard Dictate opened the app and started listening: \(started)")
+                if started { app.buttons["Stop"].tap(); sleep(4) }
+                snap("35-after-stop-from-keyboard-session")
+            }
+        }
+
+        // B. Turn on Full Access and look again.
+        _ = openKeyboardSettings(settings)
         var fullAccess = false
         if tap(settings, "Flow") {
             let toggle = settings.switches.firstMatch
             if toggle.waitForExistence(timeout: 3) {
                 toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
                 let allow = settings.alerts.buttons["Allow"]
-                if allow.waitForExistence(timeout: 3) { allow.tap(); fullAccess = true }
+                if allow.waitForExistence(timeout: 3) { allow.tap() }
                 sleep(1)
+                fullAccess = (toggle.value as? String) == "1"
             }
-            snap("23-full-access")
+            snap("40-full-access")
         }
-        note("Settings path: \(path.joined(separator: " > ")); Flow added: \(added); Full Access tapped: \(fullAccess)")
+        let shownOn = showFlowKeyboard(app, tag: "b-fullaccess-on")
+        note("Full Access ON (\(fullAccess)): Flow keyboard visible: \(shownOn)")
+    }
 
-        // 2. Open the app's try-it field and cycle keyboards until Flow shows.
-        let app = XCUIApplication()
+    private func openKeyboardSettings(_ settings: XCUIApplication) -> String {
+        settings.terminate()
+        settings.launch()
+        sleep(2)
+        var path: [String] = []
+        for step in ["General", "Keyboard", "Keyboards"] where tap(settings, step) { path.append(step) }
+        return path.joined(separator: " > ")
+    }
+
+    /// Opens the app's try-it field and cycles keyboards until Flow's "Insert last" button shows.
+    private func showFlowKeyboard(_ app: XCUIApplication, tag: String) -> Bool {
+        app.terminate()
         app.launch()
         let field = app.descendants(matching: .any)["tryField"]
         if field.waitForExistence(timeout: 5) { field.tap() }
         sleep(2)
-        snap("30-keyboard-default")
-        var flowVisible = app.buttons["Insert last"].exists
+        snap("30-\(tag)-keyboard-start")
+        var visible = app.buttons["Insert last"].exists
         var switches = 0
-        while !flowVisible && switches < 5 {
+        while !visible && switches < 4 {
             let next = app.buttons["Next keyboard"]
             guard next.exists else { break }
             next.tap()
             switches += 1
-            sleep(2)
-            snap("31-keyboard-switch-\(switches)")
-            flowVisible = app.buttons["Insert last"].exists
-        }
-        snap("32-flow-keyboard")
-        note("Flow keyboard detected via accessibility: \(flowVisible) after \(switches) switches")
-
-        // 3. Insert last (empty or last dictation) to prove the keyboard reacts.
-        let insert = app.buttons["Insert last"]
-        if insert.exists {
-            insert.tap()
-            sleep(1)
-            snap("33-after-insert-last")
-        }
-
-        // 4. Keyboard Dictate button: should open flowdictate://dictate (responder-chain openURL)
-        //    and start a dictation session in the app.
-        let dictateButtons = app.buttons.matching(identifier: "Dictate").allElementsBoundByIndex.filter { $0.isHittable }
-        if let keyboardDictate = dictateButtons.max(by: { $0.frame.minY < $1.frame.minY }), flowVisible {
-            keyboardDictate.tap()
-            for _ in 0..<3 { if acceptSystemAlert(timeout: 2) { sleep(1) } }
             sleep(3)
-            snap("34-after-keyboard-dictate")
-            let started = app.buttons["Stop"].exists || app.buttons["Stop & insert"].exists
-            note("Keyboard Dictate opened the app and started listening: (started)")
-            if app.buttons["Stop"].exists { app.buttons["Stop"].tap(); sleep(3) }
+            snap("31-\(tag)-switch-\(switches)")
+            visible = app.buttons["Insert last"].exists
         }
+        snap("32-\(tag)-final")
+        return visible
     }
 
     // MARK: - Helpers

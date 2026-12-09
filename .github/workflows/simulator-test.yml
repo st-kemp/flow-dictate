@@ -145,6 +145,10 @@ jobs:
           else
             echo "No speech results were produced" | tee "$OUT/speech-results.txt"
           fi
+          mkdir -p "$OUT/logs"
+          xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'process == "FlowKeyboard" OR (process == "FlowDictate" AND messageType >= 16)' > "$OUT/logs/flow-processes.log" 2>&1 || true
+          find ~/Library/Logs/DiagnosticReports -name '*Flow*' -exec cp {} "$OUT/logs/" \; 2>/dev/null || true
+          ls -la "$OUT/logs" || true
           cat "$OUT/screens/notes.txt" 2>/dev/null || true
           ls -la "$OUT" "$OUT/screens"
 
