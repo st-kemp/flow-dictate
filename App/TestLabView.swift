@@ -4,7 +4,9 @@ import UIKit
 // MARK: - Model
 
 struct TestLabPrompt: Codable, Identifiable, Hashable {
+    /// Stable case id, golden-set style ("corr-003").
     let id: String
+    let slug: String?
     let title: String
     let tags: [String]
     /// Exactly what to read aloud, spoken cues included ("um", "no wait", "new paragraph").
@@ -26,6 +28,10 @@ struct TestLabResult: Codable, Identifiable {
     var rules: String
     var final: String
     var usedAI: Bool
+    /// Engine whose text is "final": "rules", "apple-fm" (later "onboard-llm").
+    var engine: String
+    /// Every engine that ran on this recording (rules always; the AI engine when on).
+    var engineOutputs: [EngineRun]
     var aiStatus: String
     var aiCleanupEnabled: Bool
     var spokenPunctuation: Bool
@@ -38,7 +44,7 @@ struct TestLabResult: Codable, Identifiable {
 }
 
 struct TestLabExport: Codable {
-    var schemaVersion = 1
+    var schemaVersion = 2
     var exportedAt: Date
     var app: [String: String]
     var device: [String: String]
@@ -119,7 +125,7 @@ final class TestLabStore: ObservableObject {
         results.append(TestLabResult(
             id: UUID().uuidString, promptId: prompt.id, attempt: attempt, recordedAt: Date(), tags: prompt.tags,
             script: prompt.script, expected: prompt.expected, raw: d.lastRaw, rules: d.lastRulesText, final: d.finalText,
-            usedAI: d.usedAIPolish, aiStatus: d.lastAIStatus, aiCleanupEnabled: Prefs.bool(Prefs.aiPolish),
+            usedAI: d.usedAIPolish, engine: d.lastEngine, engineOutputs: d.lastEngineRuns, aiStatus: d.lastAIStatus, aiCleanupEnabled: Prefs.bool(Prefs.aiPolish),
             spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation), style: d.lastStyle.rawValue,
             speechSeconds: d.lastSpeechSeconds, cleanupSeconds: d.lastCleanupSeconds, grade: nil, note: ""
         ))
@@ -147,7 +153,7 @@ final class TestLabStore: ObservableObject {
         lines.append("\(results.count) recordings · pass \(graded.filter { $0 == "pass" }.count), partial \(graded.filter { $0 == "partial" }.count), fail \(graded.filter { $0 == "fail" }.count)")
         for r in results {
             lines.append("")
-            lines.append("## \(r.promptId) (attempt \(r.attempt)) · \(r.grade ?? "not graded") · style \(r.style) · \(r.usedAI ? "AI" : "rules")")
+            lines.append("## \(r.promptId) (attempt \(r.attempt)) · \(r.grade ?? "not graded") · style \(r.style) · engine \(r.engine)")
             lines.append("Tags: \(r.tags.joined(separator: ", "))")
             lines.append("Speech \(String(format: "%.1f", r.speechSeconds)) s, cleanup \(String(format: "%.1f", r.cleanupSeconds)) s · \(r.aiStatus)")
             lines.append("Script: \(r.script)")
@@ -343,7 +349,7 @@ private struct ResultCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Attempt \(result.attempt) · \(result.usedAI ? "Apple Intelligence" : "rules") · \(result.style)")
+            Text("Attempt \(result.attempt) · \(CleanupEngines.engine(id: result.engine)?.displayName ?? result.engine) · \(result.style)")
                 .font(.caption.bold())
             CompareBlock(title: "Final", text: result.final)
             CompareBlock(title: "Raw transcript", text: result.raw)

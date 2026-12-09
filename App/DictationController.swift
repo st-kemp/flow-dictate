@@ -47,6 +47,8 @@ final class DictationController: ObservableObject {
     @Published private(set) var lastStyle = StyleStore.current
     @Published private(set) var lastSpeechSeconds: Double = 0
     @Published private(set) var lastCleanupSeconds: Double = 0
+    @Published private(set) var lastEngine = "rules"
+    @Published private(set) var lastEngineRuns: [EngineRun] = []
     /// Bumped after every finished dictation (the Test Lab waits on it).
     @Published private(set) var resultCounter = 0
     @Published private(set) var sessionEndsAt: Date?
@@ -206,8 +208,11 @@ final class DictationController: ObservableObject {
         let result = await TextPipeline.process(
             raw,
             aiPolish: Prefs.bool(Prefs.aiPolish),
-            spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation)
+            spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation),
+            style: style
         )
+        lastEngine = result.engine
+        lastEngineRuns = result.runs
         lastCleanupSeconds = Date().timeIntervalSince(cleanupStart)
         finalText = result.text
         usedAIPolish = result.usedAI
