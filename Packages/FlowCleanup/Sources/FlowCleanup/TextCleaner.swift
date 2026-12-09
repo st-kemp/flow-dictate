@@ -7,14 +7,19 @@ public struct CleanupOptions: Equatable, Sendable {
     public var applySelfCorrections: Bool
     public var spokenPunctuation: Bool
     public var ensureTerminalPunctuation: Bool
+    /// Words and names the user wants spelled and capitalized their way ("Stephen Kemp", "iPhone", "GitHub").
+    /// Matching is per word and ignores case.
+    public var vocabulary: [String]
 
     public init(
         removeFillers: Bool = true,
         collapseRepeats: Bool = true,
         applySelfCorrections: Bool = true,
         spokenPunctuation: Bool = true,
-        ensureTerminalPunctuation: Bool = true
+        ensureTerminalPunctuation: Bool = true,
+        vocabulary: [String] = []
     ) {
+        self.vocabulary = vocabulary
         self.removeFillers = removeFillers
         self.collapseRepeats = collapseRepeats
         self.applySelfCorrections = applySelfCorrections
@@ -35,7 +40,8 @@ public enum TextCleaner {
         if options.removeFillers { tokens = Fillers.remove(tokens) }
         if options.applySelfCorrections { tokens = SelfCorrections.apply(tokens) }
         if options.collapseRepeats { tokens = Repeats.collapse(tokens) }
-        return Formatter.render(tokens, ensureTerminalPunctuation: options.ensureTerminalPunctuation)
+        return Formatter.render(tokens, ensureTerminalPunctuation: options.ensureTerminalPunctuation,
+                                vocabulary: Names.map(extra: options.vocabulary))
     }
 }
 
@@ -128,7 +134,7 @@ enum Formatter {
     ]
     static let beforeMonth: Set<String> = ["in", "from", "to", "until", "since", "by", "early", "late", "mid", "of", "next", "last", "this", "through"]
 
-    static func render(_ tokens: [Token], ensureTerminalPunctuation: Bool) -> String {
+    static func render(_ tokens: [Token], ensureTerminalPunctuation: Bool, vocabulary: [String: String] = [:]) -> String {
         var out = ""
         var capitalizeNext = true
         var prevKey = ""
@@ -138,6 +144,7 @@ enum Formatter {
             if !token.verbatim {
                 if key == "i" || key.hasPrefix("i'") || key.hasPrefix("i’") { core = "I" + core.dropFirst() }
                 if properNouns.contains(key) || (key == "march" && beforeMonth.contains(prevKey)) { core = capitalizedFirst(core) }
+                if let spelled = vocabulary[key] { core = spelled }
                 if capitalizeNext { core = capitalizedFirst(core) }
             }
             let trail = normalized(token.trail)
@@ -247,5 +254,40 @@ enum Formatter {
         while let f = sub.first, f.isWhitespace { sub.removeFirst() }
         while let l = sub.last, l.isWhitespace { sub.removeLast() }
         return String(sub)
+    }
+}
+
+/// Capitalization for names the recognizer leaves lowercase when it isn't adding punctuation.
+enum Names {
+    /// First names that are not also everyday words (no "will", "mark", "bill", "grace", "rose", "hope", "pat").
+    static let common: [String] = [
+        "john", "mary", "sarah", "mike", "michael", "dave", "david", "jessica", "jennifer", "james", "robert", "emily",
+        "chris", "christopher", "matt", "matthew", "daniel", "dan", "andrew", "andy", "joe", "joseph", "tom", "thomas",
+        "steve", "steven", "stephen", "kevin", "brian", "jason", "jeff", "jeffrey", "ryan", "eric", "josh", "joshua",
+        "nick", "nicholas", "alex", "alexander", "sam", "samuel", "ben", "benjamin", "adam", "peter", "paul", "mark's",
+        "anna", "emma", "olivia", "sophia", "isabella", "ashley", "amanda", "melissa", "nicole", "stephanie", "rachel",
+        "lauren", "megan", "hannah", "samantha", "katie", "kate", "katherine", "laura", "lisa", "karen", "susan",
+        "linda", "patricia", "barbara", "elizabeth", "liz", "jen", "amy", "angela", "michelle", "kim", "kimberly",
+        "heather", "julie", "julia", "maria", "carlos", "jose", "luis", "juan", "miguel", "ahmed", "ali", "raj",
+        "priya", "wei", "chen", "jake", "luke", "jack", "tyler", "zach", "zachary", "nate", "nathan", "ethan",
+        "mason", "logan", "owen", "henry", "oliver", "leo", "max", "tim", "timothy", "greg", "gregory", "scott",
+        "jim", "jimmy", "bob", "rob", "richard", "rick", "ron", "donald", "frank", "larry", "gary", "jerry",
+        "sue", "tina", "nancy", "diana", "carol", "sandra", "donna", "jenny", "jill", "beth", "erin", "molly",
+        "mom", "dad",
+    ].filter { !$0.contains("'") && $0 != "mom" && $0 != "dad" }
+
+    /// lowercased word -> spelling, for built-in names and the user's vocabulary. Only vocabulary words that have
+    /// capitals in them are used (an all-lowercase entry teaches the recognizer a word but needs no re-casing).
+    static func map(extra: [String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for name in common { out[name] = String(name.prefix(1)).uppercased() + name.dropFirst() }
+        for phrase in extra {
+            for word in phrase.split(whereSeparator: { $0.isWhitespace }) {
+                let w = String(word)
+                guard w.contains(where: { $0.isUppercase }) else { continue }
+                out[w.lowercased()] = w
+            }
+        }
+        return out
     }
 }

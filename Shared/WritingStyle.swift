@@ -45,28 +45,28 @@ enum WritingStyle: String, CaseIterable, Identifiable {
     }
 }
 
-/// Shared between the app and the keyboard through the App Group, with this process's own defaults as a fallback
-/// (free sideloading sometimes leaves the App Group unprovisioned; the keyboard then also passes the style in the
-/// flowdictate:// URL).
+/// Shared between the app and the keyboard: a small file in the App Group container, with this process's own
+/// defaults as a fallback. Without a shared container the keyboard also announces its choice with a Darwin
+/// notification (style.<name>) and passes it in the flowdictate:// URL, and the app stores it.
 enum StyleStore {
     private static let key = "fd.writingStyle"
-
-    private static var stores: [UserDefaults] {
-        var out: [UserDefaults] = []
-        if let group = UserDefaults(suiteName: AppConfig.appGroupID) { out.append(group) }
-        out.append(.standard)
-        return out
-    }
+    private static let file = "style.json"
 
     static var current: WritingStyle {
         get {
-            for store in stores {
-                if let raw = store.string(forKey: key), let style = WritingStyle(rawValue: raw) { return style }
-            }
+            if let raw = SharedFiles.read(file)?["style"] as? String, let style = WritingStyle(rawValue: raw) { return style }
+            if let raw = UserDefaults.standard.string(forKey: key), let style = WritingStyle(rawValue: raw) { return style }
             return WritingStyle.defaultStyle
         }
         set {
-            for store in stores { store.set(newValue.rawValue, forKey: key) }
+            SharedFiles.write(file, ["style": newValue.rawValue, "time": Date().timeIntervalSince1970])
+            UserDefaults.standard.set(newValue.rawValue, forKey: key)
         }
+    }
+
+    /// Keyboard side: store the choice and announce it to the app (the app may not share our files).
+    static func choose(_ style: WritingStyle) {
+        current = style
+        DarwinNotifier.post(DarwinName.style(style.rawValue))
     }
 }

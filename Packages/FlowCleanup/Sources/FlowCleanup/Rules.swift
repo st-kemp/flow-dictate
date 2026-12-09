@@ -70,7 +70,23 @@ enum Lists {
         return nil
     }
 
-    static func apply(_ input: [Token]) -> [Token] {
+    /// The recognizer writes "bullet point two" as "bullet .2": put the words back.
+    static func repairBulletNumbers(_ input: [Token]) -> [Token] {
+        var t = input
+        var i = 0
+        while i + 1 < t.count {
+            if t[i].key == "bullet", t[i + 1].lead == ".", let v = Int(t[i + 1].core), v >= 1, v <= 20 {
+                t[i + 1].lead = ""
+                t[i + 1].core = ordinalWords[v - 1]
+                t.insert(Token(lead: "", core: "point", trail: ""), at: i + 1)
+            }
+            i += 1
+        }
+        return t
+    }
+
+    static func apply(_ original: [Token]) -> [Token] {
+        let input = repairBulletNumbers(original)
         // Bullets: needs two commands, or one at the very start, so "the bullet point on slide 3" is left alone.
         var bulletHits = 0
         var j = 0
@@ -97,6 +113,10 @@ enum Lists {
                 lead = "- "; skip = n
             } else if numbersOn, input[i].key == "number", i + 1 < input.count,
                       let v = numberValue(input[i + 1].key), v == nextNumber {
+                lead = "\(v). "; skip = 2; nextNumber += 1
+            } else if numbersOn, nextNumber >= 3, input[i].key == "under", i + 1 < input.count,
+                      let v = numberValue(input[i + 1].key), v == nextNumber {
+                // "number four" heard as "under four" once the list is under way.
                 lead = "\(v). "; skip = 2; nextNumber += 1
             }
             if let lead, i + skip < input.count {

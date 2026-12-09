@@ -86,17 +86,24 @@ final class SelfTestRunner: ObservableObject {
 
     nonisolated private static func transcribe(_ url: URL, recognizer: SFSpeechRecognizer, punctuation: Bool, onDevice: Bool) async throws -> String {
         let request = SFSpeechURLRecognitionRequest(url: url)
-        request.shouldReportPartialResults = false
+        // Partial results, joined by TranscriptAccumulator: since iOS 18 the final result of a task only holds the
+        // last stretch of speech, which is exactly the bug the app's recorder used to have.
+        request.shouldReportPartialResults = true
         request.addsPunctuation = punctuation
         request.taskHint = .dictation
         request.requiresOnDeviceRecognition = onDevice
         let once = Once()
+        let joined = AccumulatorBox()
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             let task = recognizer.recognitionTask(with: request) { result, error in
-                if let result, result.isFinal {
-                    if once.claim() { continuation.resume(returning: result.bestTranscription.formattedString) }
-                } else if let error {
-                    if once.claim() { continuation.resume(throwing: error) }
+                if let result {
+                    let ended = result.speechRecognitionMetadata != nil || (result.bestTranscription.segments.first?.confidence ?? 0) > 0
+                    joined.update(result.bestTranscription.formattedString, utteranceEnded: ended, isFinal: result.isFinal)
+                }
+                if result?.isFinal == true || error != nil {
+                    let text = joined.finish()
+                    guard once.claim() else { return }
+                    if let error, text.isEmpty { continuation.resume(throwing: error) } else { continuation.resume(returning: text) }
                 }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + 90) {
@@ -106,6 +113,27 @@ final class SelfTestRunner: ObservableObject {
                 }
             }
         }
+    }
+}
+
+/// TranscriptAccumulator behind a lock, for the recognizer's callback thread.
+final class AccumulatorBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var accumulator: TranscriptAccumulator = {
+        var a = TranscriptAccumulator()
+        a.beginTask()
+        return a
+    }()
+
+    func update(_ text: String, utteranceEnded: Bool, isFinal: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        accumulator.update(text, utteranceEnded: utteranceEnded, isFinal: isFinal)
+    }
+
+    func finish() -> String {
+        lock.lock(); defer { lock.unlock() }
+        accumulator.finish()
+        return accumulator.text
     }
 }
 

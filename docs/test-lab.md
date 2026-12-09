@@ -63,3 +63,20 @@ python3 tools/grade_testlab.py FlowDictate-TestLab-<date>.json --scripts App/Tes
 This grades every engine output and the final text as Pass / Partial / Fail, using word similarity plus the layout of
 paragraphs and list lines. It also reports how much of the expected text was kept, and flags recordings where the
 speech transcript itself lost words.
+
+
+## Schema v3 (build with the settings below)
+
+Additions, all optional so v2 files still parse:
+
+- top level: `settings`: recognition and cleanup settings at export time, as strings
+  (`appleAutoPunctuation` on/off, `boostQuietSpeech`, `voiceProcessing`, `contextualStrings` (count), `sessionMinutes`,
+  `cleanupEngine`, `speechEngine`, `saveAudio`).
+- per result: `settings` (the settings in effect for that recording; `finalGain` is the quiet-speech gain reached) and
+  `audioFile` (name of the .m4a in Documents/test-lab-audio, when audio saving was on).
+
+### Raw audio
+
+Settings › Developer › **Save audio in Test Lab** (or the toggle on the Test Lab screen), off by default. Each recording is
+written as `Documents/test-lab-audio/<promptId>-<attempt>.m4a`, the untouched microphone signal (before the quiet-speech gain), so the same
+speech can be re-run through other speech engines later (Whisper etc). **Export audio** on the Test Lab screen shares the files.

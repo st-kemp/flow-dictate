@@ -15,7 +15,7 @@ enum HistoryStore {
     static let maxEntries = 1000
 
     static var fileURL: URL {
-        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppConfig.appGroupID) {
+        if let group = SharedContainer.resolved.containerURL {
             return group.appendingPathComponent("history.json")
         }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

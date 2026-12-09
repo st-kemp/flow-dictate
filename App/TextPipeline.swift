@@ -5,7 +5,7 @@ import FlowCleanup
 enum TextPipeline {
     struct Output {
         let text: String
-        /// Id of the engine whose text is used ("apple-fm" or "rules").
+        /// Id of the engine whose text is used ("apple-fm", "onboard-llm" later, or "rules").
         let engine: String
         /// Every engine that ran, in order (the rules always run: they are the fallback and the reference).
         let runs: [EngineRun]
@@ -14,16 +14,23 @@ enum TextPipeline {
         var usedAI: Bool { engine != CleanupEngines.rules.id }
     }
 
-    static func rules(_ raw: String, spokenPunctuation: Bool) -> String {
+    static func rules(_ raw: String, spokenPunctuation: Bool, vocabulary: [String] = []) -> String {
         var options = CleanupOptions()
         options.spokenPunctuation = spokenPunctuation
+        options.vocabulary = vocabulary
         return TextCleaner.clean(raw, options: options)
+    }
+
+    /// Does the raw text contain a real question the recognizer marked, or a spoken "question mark"?
+    static func rawHasQuestion(_ raw: String) -> Bool {
+        raw.contains("?") || raw.lowercased().contains("question mark")
     }
 
     static func process(_ raw: String, aiPolish: Bool, spokenPunctuation: Bool,
                         style: WritingStyle = StyleStore.current,
-                        preferred: CleanupEngine = CleanupEngines.appleFM) async -> Output {
-        let request = CleanupRequest(raw: raw, spokenPunctuation: spokenPunctuation, style: style)
+                        vocabulary: [String] = Prefs.vocabularyWords,
+                        preferred: CleanupEngine = CleanupEngines.selected) async -> Output {
+        let request = CleanupRequest(raw: raw, spokenPunctuation: spokenPunctuation, style: style, vocabulary: vocabulary)
         let rulesRun = await CleanupEngines.rules.clean(request)
         let ruleBased = rulesRun.text ?? ""
         guard aiPolish, !ruleBased.isEmpty, preferred.id != CleanupEngines.rules.id else {

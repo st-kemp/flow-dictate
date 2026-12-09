@@ -8,12 +8,29 @@ import UIKit
 /// open URLs when Allow Full Access is on. The completion handler reports whether it really opened, and the
 /// window scene and NSExtensionContext are tried as fallbacks.
 enum AppOpener {
-    static func dictateURL() -> URL? {
+    /// from=keyboard makes the app show the short "Recording started" screen and switch back; host= is the app being
+    /// typed in, when the keyboard can read it (not on iOS 26.4+, where the app finds it another way).
+    static func dictateURL(from controller: UIInputViewController? = nil) -> URL? {
         var components = URLComponents()
         components.scheme = AppConfig.urlScheme
         components.host = "dictate"
-        components.queryItems = [URLQueryItem(name: "style", value: StyleStore.current.rawValue)]
+        var items = [
+            URLQueryItem(name: "from", value: "keyboard"),
+            URLQueryItem(name: "style", value: StyleStore.current.rawValue),
+        ]
+        if let controller, let host = hostBundleID(from: controller) { items.append(URLQueryItem(name: "host", value: host)) }
+        components.queryItems = items
         return components.url
+    }
+
+    /// The host app's bundle id from the remote view controller, if this iOS version still exposes it. Checked with
+    /// responds(to:) first: key-value coding on a missing key would raise an exception that can't be caught.
+    static func hostBundleID(from controller: UIInputViewController) -> String? {
+        let selector = NSSelectorFromString("_hostBundleID")
+        guard let parent = controller.parent, parent.responds(to: selector),
+              let value = parent.perform(selector)?.takeUnretainedValue() as? String,
+              !value.isEmpty, value != "<null>", value != Bundle.main.bundleIdentifier else { return nil }
+        return value
     }
 
     typealias OpenFunction = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, (@convention(block) (Bool) -> Void)?) -> Void

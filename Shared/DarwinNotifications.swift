@@ -1,12 +1,24 @@
 import Foundation
 
-/// Cross-process signals between app and keyboard (carry no data; data goes through the App Group).
+/// Cross-process signals between app and keyboard. They carry no data; data goes through the App Group or the
+/// clipboard. State and style are encoded in the names themselves so they still work when there is no App Group.
 enum DarwinName {
-    static let startRequested = AppConfig.appGroupID + ".start"
-    static let stopRequested = AppConfig.appGroupID + ".stop"
-    static let endSessionRequested = AppConfig.appGroupID + ".endsession"
-    static let dictationFinished = AppConfig.appGroupID + ".finished"
-    static let stateChanged = AppConfig.appGroupID + ".state"
+    private static let prefix = "com.stephenkemp.flowdictate."  // fixed: must match in both processes whatever the signing does
+
+    static let startRequested = prefix + "start"
+    static let stopRequested = prefix + "stop"
+    static let endSessionRequested = prefix + "endsession"
+    static let dictationFinished = prefix + "finished"
+    static let stateChanged = prefix + "state"
+    static let ping = prefix + "ping"
+    static let pongReady = prefix + "pong.ready"
+    static let pongRecording = prefix + "pong.recording"
+    static let pongProcessing = prefix + "pong.processing"
+    /// Diagnostics: app asks the keyboard to answer.
+    static let keyboardPing = prefix + "kbping"
+    static let keyboardPong = prefix + "kbpong"
+
+    static func style(_ raw: String) -> String { prefix + "style." + raw }
 }
 
 enum DarwinNotifier {

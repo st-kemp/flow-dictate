@@ -56,6 +56,23 @@ final class FlowDictateUITests: XCTestCase {
         snap("13-after-stop")
     }
 
+    /// The Diagnostics screen renders and lists the App Group lines.
+    func test2b_Diagnostics() {
+        let app = XCUIApplication()
+        app.launch()
+        let link = app.buttons["settingsLink"].exists ? app.buttons["settingsLink"] : app.descendants(matching: .any)["settingsLink"]
+        for _ in 0..<4 where !link.isHittable { app.swipeUp() }
+        if link.waitForExistence(timeout: 5) { link.tap() }
+        sleep(1)
+        snap("15-settings")
+        let diagnostics = app.descendants(matching: .any)["diagnosticsLink"]
+        for _ in 0..<4 where !diagnostics.isHittable { app.swipeUp() }
+        if diagnostics.waitForExistence(timeout: 5) { diagnostics.tap() }
+        sleep(2)
+        snap("16-diagnostics")
+        note("Diagnostics screen shown: \(app.descendants(matching: .any)["diagnosticsView"].exists)")
+    }
+
     func test3_FlowKeyboard() {
         // A. Add the keyboard (Full Access off) and look for it.
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -74,8 +91,10 @@ final class FlowDictateUITests: XCTestCase {
         let shownOff = showFlowKeyboard(app, tag: "a-fullaccess-off")
         note("Full Access OFF: Flow keyboard visible: \(shownOff)")
         if shownOff {
+            // "Insert last" lives in the keyboard's menu panel (the Menu button at the top left).
+            app.buttons["Menu"].tap()
             let insert = app.buttons["Insert last"]
-            insert.tap()
+            if insert.waitForExistence(timeout: 3) { insert.tap() }
             sleep(1)
             snap("33-after-insert-last")
             // Keyboard Dictate should open flowdictate://dictate and start listening.
@@ -119,7 +138,7 @@ final class FlowDictateUITests: XCTestCase {
         return path.joined(separator: " > ")
     }
 
-    /// Opens the app's try-it field and cycles keyboards until Flow's "Insert last" button shows.
+    /// Opens the app's try-it field and cycles keyboards until the Flow keyboard (its Menu button) shows.
     private func showFlowKeyboard(_ app: XCUIApplication, tag: String) -> Bool {
         app.terminate()
         app.launch()
@@ -127,7 +146,7 @@ final class FlowDictateUITests: XCTestCase {
         if field.waitForExistence(timeout: 5) { field.tap() }
         sleep(2)
         snap("30-\(tag)-keyboard-start")
-        var visible = app.buttons["Insert last"].exists
+        var visible = app.buttons["Menu"].exists
         var switches = 0
         while !visible && switches < 4 {
             let next = app.buttons["Next keyboard"]
@@ -136,7 +155,7 @@ final class FlowDictateUITests: XCTestCase {
             switches += 1
             sleep(3)
             snap("31-\(tag)-switch-\(switches)")
-            visible = app.buttons["Insert last"].exists
+            visible = app.buttons["Menu"].exists
         }
         snap("32-\(tag)-final")
         return visible

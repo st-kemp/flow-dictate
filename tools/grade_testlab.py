@@ -1,93 +1,183 @@
 #!/usr/bin/env python3
-"""Grade a Flow Dictate Test Lab export against the expected outputs.
+"""Grade a Flow Dictate Test Lab export (schemaVersion 1 or 2) against the expected outputs.
 
-Usage:
-  python3 tools/grade_testlab.py FlowDictate-TestLab-<date>.json [--scripts App/TestLabScripts.json] [--out graded.json]
+  python3 tools/grade_testlab.py export.json [--scripts App/TestLabScripts.json] [--out graded.json] [--md graded.md]
 
-Each result is graded once per engine output (engineOutputs[].engine: "rules", "apple-fm", later "onboard-llm") and
-for the final text. Grades follow the bench convention: Pass / Partial / Fail.
-  Pass     same words (case, spacing and end punctuation ignored) and the same layout (paragraphs, list lines),
-           or >= 0.95 word similarity with the same layout
-  Partial  >= 0.75 word similarity, or every expected content word kept
-  Fail     otherwise (e.g. dropped content, wrong correction applied)
-"Kept" = share of the expected words present in the output, a quick check for dropped content.
-Stephen's own self-grade (grade/note fields) is shown next to the automatic one.
+Every result is graded per engine output (engineOutputs[].engine: rules, apple-fm, later onboard-llm) and for the final
+text. Grades:
+  Pass     same words (numbers/ordinals normalised: "thirty"="30", "12th"="12", "$25"="25 dollars"), same sentence
+           breaks (. ? !), same layout (paragraphs, bullet/numbered lines)
+  Partial  similar (word similarity >= 0.80) but a word, a sentence break or the layout is off
+  Fail     similar < 0.80, or a spoken correction ("no wait", "scratch that", "make that") is still in the text
+Each non-pass gets a cause:
+  speech   the recognizer lost or misheard words (expected words missing from the raw transcript itself)
+  cleanup  the transcript had them but the output dropped, added or kept words wrongly
+  format   words are right but sentence breaks or layout differ
 """
 import argparse, difflib, json, re, sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
-def words(s):
-    return re.findall(r"[a-z0-9]+(?:'[a-z]+)?", s.lower().replace("\u2019", "'"))
+ONES = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+TENS = {w: 10 * i for i, w in enumerate("x x twenty thirty forty fifty sixty seventy eighty ninety".split()) if w != "x"}
+ORD = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+       "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14, "fifteenth": 15, "twentieth": 20, "thirtieth": 30}
+FILLERS = {"um", "uh", "er", "ah", "umm", "uhh", "hmm"}
+CORRECTION = [r"\bno wait\b", r"\bscratch that\b", r"\bmake that\b", r"\bwait no\b", r"\bstrike that\b", r"\bdelete that\b"]
+
+def tokens(s):
+    s = s.lower().replace("\u2019", "'")
+    s = re.sub(r"\$\s?(\d[\d,]*(?:\.\d+)?)", r"\1 dollars", s)
+    s = re.sub(r"(\d+)(st|nd|rd|th)\b", r"\1", s)
+    s = re.sub(r"(\d),(\d)", r"\1\2", s)
+    raw = re.findall(r"[a-z0-9]+(?:'[a-z]+)?", s)
+    out, i = [], 0
+    while i < len(raw):
+        w = raw[i]
+        if w in TENS and i + 1 < len(raw) and raw[i + 1] in ONES and 0 < ONES[raw[i + 1]] < 10:
+            out.append(str(TENS[w] + ONES[raw[i + 1]])); i += 2; continue
+        if w in ONES: out.append(str(ONES[w]))
+        elif w in TENS: out.append(str(TENS[w]))
+        elif w in ORD: out.append(str(ORD[w]) if i + 1 >= len(raw) or True else w)
+        elif w in ("dollar", "dollars"): out.append("dollars")
+        elif w == "pm" or w == "am": out.append(w)
+        else: out.append(w)
+        i += 1
+    return out
+
+def content_words(s):
+    return [w for w in tokens(s) if w not in FILLERS]
+
+def sentence_marks(s):
+    """Sequence of sentence terminators, one per sentence."""
+    s = re.sub(r"\b(?:[a-z0-9]+\.)+(?:com|org|net|io)\b|[\w.]+@[\w.]+", "x", s)
+    return re.findall(r"[.?!]+(?=\s|$)", s.strip() + ("" if re.search(r"[.?!]$", s.strip()) else " ")) or []
 
 def layout(s):
-    s = s.strip()
+    s = s.strip(); lines = s.splitlines()
     paras = len([p for p in re.split(r"\n\s*\n", s) if p.strip()])
-    lines = s.splitlines()
     bullets = sum(1 for l in lines if re.match(r"\s*[-•*]\s", l))
     numbered = sum(1 for l in lines if re.match(r"\s*\d+[.)]\s", l))
     return (paras, bullets, numbered)
 
-def grade(output, expected):
+def diff_words(out, exp, raw, script=""):
+    ow, ew, rw = Counter(content_words(out)), Counter(content_words(exp)), set(content_words(raw))
+    sw = set(tokens(script))
+    missing = list((ew - ow).elements()); extra = list((ow - ew).elements())
+    speech_missing = [w for w in missing if w not in rw]
+    cleanup_missing = [w for w in missing if w in rw]
+    heard_wrong = [w for w in extra if w in rw and sw and w not in sw]   # in the transcript but never spoken
+    kept_unremoved = [w for w in extra if w in rw and (not sw or w in sw)]
+    added = [w for w in extra if w not in rw]
+    return speech_missing + ["(heard %s)" % w for w in heard_wrong], cleanup_missing, kept_unremoved, added
+
+def grade(output, expected, raw, script=""):
     if output is None:
-        return "Fail", 0.0, 0.0
-    ow, ew = words(output), words(expected)
+        return {"grade": "Fail", "sim": 0.0, "cause": ["no output"]}
+    ow, ew = content_words(output), content_words(expected)
     sim = difflib.SequenceMatcher(a=ow, b=ew, autojunk=False).ratio() if (ow or ew) else 1.0
-    kept = (sum(1 for w in set(ew) if w in set(ow)) / len(set(ew))) if ew else 1.0
-    same_layout = layout(output) == layout(expected)
-    if (ow == ew and same_layout) or (sim >= 0.95 and same_layout):
-        g = "Pass"
-    elif sim >= 0.75 or kept >= 0.999:
-        g = "Partial"
-    else:
-        g = "Fail"
-    return g, sim, kept
+    low = output.lower()
+    residue = [m for m in CORRECTION if re.search(m, low) and not re.search(m, expected.lower())]
+    marks_ok = sentence_marks(output) == sentence_marks(expected)
+    layout_ok = layout(output) == layout(expected)
+    causes = []
+    sm, cm, ku, ad = diff_words(output, expected, raw, script)
+    if sm: causes.append("speech: misheard/lost " + ", ".join(sm))
+    if cm: causes.append("cleanup: dropped " + ", ".join(cm))
+    if ku: causes.append("cleanup: kept " + ", ".join(ku))
+    if ad: causes.append("cleanup: added " + ", ".join(ad))
+    if residue: causes.append("cleanup: spoken correction left in text")
+    if not (sm or cm or ku or ad) and not (marks_ok and layout_ok):
+        causes.append("format: " + ("sentence breaks" if not marks_ok else "") + (" layout" if not layout_ok else ""))
+    if ow == ew and marks_ok and layout_ok: g = "Pass"
+    elif residue or sim < 0.80: g = "Fail"
+    else: g = "Partial"
+    return {"grade": g, "sim": round(sim, 3), "cause": causes}
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("export")
-    ap.add_argument("--scripts", help="TestLabScripts.json, to grade against the current expected text")
-    ap.add_argument("--out", help="write graded JSON here")
+    ap.add_argument("export"); ap.add_argument("--scripts"); ap.add_argument("--out"); ap.add_argument("--md")
     a = ap.parse_args()
     export = json.load(open(a.export))
-    expected_by_id = {}
+    exp_by_id = {}
     if a.scripts:
-        expected_by_id = {p["id"]: p["expected"] for p in json.load(open(a.scripts))["prompts"]}
-
-    print("App:", export.get("app"), "\nDevice:", export.get("device"), "\nSchema:", export.get("schemaVersion"))
-    graded, totals = [], defaultdict(lambda: defaultdict(int))
-    by_tag = defaultdict(lambda: defaultdict(int))
-    for r in export.get("results", []):
-        expected = expected_by_id.get(r["promptId"], r["expected"])
-        runs = r.get("engineOutputs") or [{"engine": "rules", "text": r.get("rules")}]
-        row = {"promptId": r["promptId"], "attempt": r.get("attempt", 1), "tags": r.get("tags", []),
+        exp_by_id = {p["id"]: p["expected"] for p in json.load(open(a.scripts))["prompts"]}
+    results = export.get("results", [])
+    rows, per_engine, per_cat, per_cat_engine = [], defaultdict(Counter), defaultdict(Counter), defaultdict(lambda: defaultdict(Counter))
+    fallbacks, timings, causes_total = Counter(), defaultdict(list), Counter()
+    for r in results:
+        expected = exp_by_id.get(r["promptId"], r["expected"])
+        runs = r.get("engineOutputs") or [{"engine": "rules", "text": r.get("rules"), "status": "ok"}]
+        cat = r["promptId"].split("-")[0]
+        row = {"promptId": r["promptId"], "attempt": r.get("attempt", 1), "category": cat, "tags": r.get("tags", []),
+               "script": r["script"], "raw": r["raw"], "expected": expected, "final": r["final"],
                "finalEngine": r.get("engine", "apple-fm" if r.get("usedAI") else "rules"),
-               "selfGrade": r.get("grade"), "note": r.get("note", ""), "engines": {}}
-        for run in runs + [{"engine": "final", "text": r.get("final")}]:
-            g, sim, kept = grade(run.get("text"), expected)
-            row["engines"][run["engine"]] = {"grade": g, "similarity": round(sim, 3), "kept": round(kept, 3),
-                                             "status": run.get("status", ""), "text": run.get("text")}
-            totals[run["engine"]][g] += 1
+               "selfGrade": r.get("grade"), "note": r.get("note", ""), "aiStatus": r.get("aiStatus", ""),
+               "speechSeconds": r.get("speechSeconds"), "cleanupSeconds": r.get("cleanupSeconds"),
+               "style": r.get("style"), "engines": {}}
+        raw_g = grade(r.get("raw", ""), expected, r.get("raw", ""))
+        row["rawVsExpectedSim"] = raw_g["sim"]
+        for run in runs + [{"engine": "final", "text": r.get("final"), "status": r.get("aiStatus", "")}]:
+            res = grade(run.get("text"), expected, r.get("raw", ""), r["script"])
+            res.update({"status": run.get("status", ""), "text": run.get("text"), "seconds": run.get("seconds")})
+            row["engines"][run["engine"]] = res
+            per_engine[run["engine"]][res["grade"]] += 1
+            per_cat_engine[cat][run["engine"]][res["grade"]] += 1
             if run["engine"] == "final":
-                for t in r.get("tags", []):
-                    by_tag[t][g] += 1
-        raw_kept = grade(r.get("raw", ""), expected)[2]
-        row["rawKept"] = round(raw_kept, 3)
-        graded.append(row)
-        f = row["engines"]["final"]
-        flag = "  <- speech lost words" if raw_kept < 0.8 else ""
-        print(f'{r["promptId"]:<9} #{row["attempt"]} final={f["grade"]:<7} sim={f["similarity"]:.2f} kept={f["kept"]:.2f} '
-              f'engine={row["finalEngine"]:<8} self={row["selfGrade"] or "-":<7} rawKept={raw_kept:.2f}{flag}')
+                per_cat[cat][res["grade"]] += 1
+                for c in res["cause"]: causes_total[c.split(":")[0] + ":" + c.split(":")[1].split()[0]] += 1
+            if run["engine"] not in ("rules", "final") and run.get("seconds") is not None:
+                timings[run["engine"]].append(run["seconds"])
+            if run["engine"] not in ("rules", "final") and run.get("text") is None:
+                fallbacks[run.get("status", "?")[:90]] += 1
+        row["cause"] = row["engines"]["final"]["cause"]
+        rows.append(row)
+    n = len(results)
+    ai_used = sum(1 for r in results if r.get("engine", "") not in ("rules",))
+    summary = {
+        "app": export.get("app"), "device": export.get("device"), "schemaVersion": export.get("schemaVersion"),
+        "settings": export.get("settings") or {k: export.get(k) for k in ("appleAutoPunctuation", "boostQuietSpeech") if k in export},
+        "recordings": n, "aiUsed": ai_used, "aiFallbacks": n - ai_used, "fallbackReasons": dict(fallbacks),
+        "byEngine": {k: dict(v) for k, v in per_engine.items()},
+        "byCategory": {c: dict(v) for c, v in per_cat.items()},
+        "byCategoryEngine": {c: {e: dict(v) for e, v in d.items()} for c, d in per_cat_engine.items()},
+        "causes": dict(causes_total.most_common()),
+        "timingsSeconds": {k: {"mean": round(sum(v) / len(v), 2), "max": round(max(v), 2)} for k, v in timings.items()},
+        "meanSpeechSeconds": round(sum(r.get("speechSeconds", 0) for r in results) / max(n, 1), 1),
+        "selfGrades": dict(Counter(r.get("grade") or "none" for r in results)),
+    }
+    out = {"summary": summary, "cases": rows}
+    if a.out: json.dump(out, open(a.out, "w"), indent=2, ensure_ascii=False)
+    md = render_md(summary, rows)
+    if a.md: open(a.md, "w").write(md)
+    print(md)
 
-    print("\nBy engine:")
-    for eng, c in totals.items():
-        n = sum(c.values())
-        print(f"  {eng:<12} pass {c['Pass']}/{n}  partial {c['Partial']}  fail {c['Fail']}")
-    print("\nFinal text by tag:")
-    for tag, c in sorted(by_tag.items()):
-        print(f"  {tag:<20} pass {c['Pass']}  partial {c['Partial']}  fail {c['Fail']}")
-    if a.out:
-        json.dump(graded, open(a.out, "w"), indent=2, ensure_ascii=False)
-        print("\nWrote", a.out)
+def fmt(c): return f"pass {c.get('Pass',0)} / partial {c.get('Partial',0)} / fail {c.get('Fail',0)}"
+
+def render_md(s, rows):
+    L = ["# Test Lab scorecard", "", f"App {s['app']}", f"Device {s['device']}", "",
+         f"{s['recordings']} recordings. AI engine produced the final text on {s['aiUsed']}, fell back to rules on {s['aiFallbacks']}."]
+    if s["settings"]: L.append(f"Settings: {s['settings']}")
+    L += ["", "## By engine (pass / partial / fail)"]
+    for e, c in s["byEngine"].items(): L.append(f"- **{e}**: {fmt(c)}")
+    L += ["", "## By category, final text"]
+    for c, v in sorted(s["byCategory"].items()): L.append(f"- {c}: {fmt(v)}")
+    L += ["", "## By category and engine"]
+    for c, d in sorted(s["byCategoryEngine"].items()):
+        L.append(f"- {c}: " + "; ".join(f"{e} {fmt(v)}" for e, v in d.items() if e != "final"))
+    L += ["", "## Failure causes (final text)"] + [f"- {k}: {v}" for k, v in s["causes"].items()]
+    L += ["", "## AI fallbacks", *([f"- {k}: {v}" for k, v in s["fallbackReasons"].items()] or ["- none"])]
+    L += ["", "## Timings", f"- mean speech {s['meanSpeechSeconds']} s"] + [f"- {k}: mean {v['mean']} s, max {v['max']} s" for k, v in s["timingsSeconds"].items()]
+    L += ["", f"Self-grades: {s['selfGrades']}", "", "## Cases"]
+    for r in rows:
+        f = r["engines"]["final"]
+        eng = ", ".join(f"{k}={v['grade']}" for k, v in r["engines"].items() if k != "final")
+        L += ["", f"### {r['promptId']} #{r['attempt']} — final **{f['grade']}** ({eng}); self: {r['selfGrade'] or '-'}",
+              f"- said: {r['script']}", f"- heard: {r['raw']}", f"- output: {r['final']!r}", f"- expected: {r['expected']!r}"]
+        if r["cause"]: L.append("- cause: " + "; ".join(r["cause"]))
+        if r["note"]: L.append(f"- Stephen's note: {r['note']}")
+        if r["engines"].get("apple-fm", {}).get("text") is None and "apple-fm" in r["engines"]:
+            L.append(f"- AI fell back: {r['aiStatus']}")
+    return "\n".join(L)
 
 if __name__ == "__main__":
     sys.exit(main())

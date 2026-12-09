@@ -55,7 +55,8 @@ enum LLMPolisher {
         return min(25, 8 + words * 0.08)
     }
 
-    static func polish(raw: String, spokenCommands: Bool = true, style: WritingStyle = StyleStore.current) async -> Result {
+    static func polish(raw: String, spokenCommands: Bool = true, style: WritingStyle = StyleStore.current,
+                       vocabulary: [String] = []) async -> Result {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             guard isAvailable else { return Result(text: nil, status: availabilityDescription) }
@@ -67,14 +68,14 @@ enum LLMPolisher {
             var problems: [String] = []
             var notes: [String] = []
             for (index, chunk) in chunks.enumerated() {
-                let piece = await polishPiece(chunk, spokenCommands: spokenCommands, style: style,
+                let piece = await polishPiece(chunk, spokenCommands: spokenCommands, style: style, vocabulary: vocabulary,
                                               part: index + 1, of: chunks.count, depth: 0)
                 if let text = piece.text {
                     outputs.append(text)
                     aiParts += 1
                     notes.append(piece.status)
                 } else {
-                    outputs.append(TextPipeline.rules(chunk, spokenPunctuation: spokenCommands))
+                    outputs.append(TextPipeline.rules(chunk, spokenPunctuation: spokenCommands, vocabulary: vocabulary))
                     problems.append(piece.status)
                 }
             }
@@ -94,13 +95,12 @@ enum LLMPolisher {
     }
 
     #if canImport(FoundationModels)
-    /// One piece through the model, validated. Splits the piece in two if it overflows the context window.
+    /// Runs the model on one input with a time limit.
     @available(iOS 26.0, *)
-    private static func polishPiece(_ chunk: String, spokenCommands: Bool, style: WritingStyle,
-                                    part: Int, of parts: Int, depth: Int) async -> Result {
-        let seconds = timeout(for: chunk)
-        let outcome: Outcome = await withTaskGroup(of: Outcome.self) { group in
-            group.addTask { await runModel(chunk, spokenCommands: spokenCommands, style: style, part: part, of: parts) }
+    private static func runTimed(_ input: String, spokenCommands: Bool, style: WritingStyle, part: Int, of parts: Int,
+                                 seconds: Double) async -> Outcome {
+        await withTaskGroup(of: Outcome.self) { group in
+            group.addTask { await runModel(input, spokenCommands: spokenCommands, style: style, part: part, of: parts) }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 return .timedOut
@@ -109,6 +109,16 @@ enum LLMPolisher {
             group.cancelAll()
             return first
         }
+    }
+
+    /// One piece through the model, validated. Splits the piece in two if it overflows the context window.
+    /// If the answer is rejected, or still contains a spoken correction the rules already resolved ("no wait", "scratch
+    /// that"), the model gets one more try on the rule-corrected text; after that the caller uses the rules.
+    @available(iOS 26.0, *)
+    private static func polishPiece(_ chunk: String, spokenCommands: Bool, style: WritingStyle, vocabulary: [String],
+                                    part: Int, of parts: Int, depth: Int) async -> Result {
+        let seconds = timeout(for: chunk)
+        let outcome = await runTimed(chunk, spokenCommands: spokenCommands, style: style, part: part, of: parts, seconds: seconds)
         switch outcome {
         case .timedOut:
             return Result(text: nil, status: "model took longer than \(Int(seconds)) s")
@@ -118,17 +128,35 @@ enum LLMPolisher {
             guard depth < 2, halves.count > 1 else { return Result(text: nil, status: "text too long for the model") }
             var texts: [String] = []
             for half in halves {
-                let r = await polishPiece(half, spokenCommands: spokenCommands, style: style, part: part, of: parts, depth: depth + 1)
-                texts.append(r.text ?? TextPipeline.rules(half, spokenPunctuation: spokenCommands))
+                let r = await polishPiece(half, spokenCommands: spokenCommands, style: style, vocabulary: vocabulary,
+                                          part: part, of: parts, depth: depth + 1)
+                texts.append(r.text ?? TextPipeline.rules(half, spokenPunctuation: spokenCommands, vocabulary: vocabulary))
             }
             return Result(text: texts.joined(separator: " "), status: "ok (split to fit)")
         case .failed(let message):
             return Result(text: nil, status: "model error: \(message)")
         case .text(let candidate):
-            let reference = TextPipeline.rules(chunk, spokenPunctuation: spokenCommands)
+            let reference = TextPipeline.rules(chunk, spokenPunctuation: spokenCommands, vocabulary: vocabulary)
             let verdict = PolishValidator.evaluate(candidate, original: chunk, reference: reference)
-            if let text = verdict.text { return Result(text: text, status: verdict.reason) }
-            return Result(text: nil, status: "model output rejected: \(verdict.reason)")
+            var problem: String
+            if let text = verdict.text {
+                guard let residue = PolishValidator.correctionResidue(in: text, reference: reference) else {
+                    return Result(text: text, status: verdict.reason)
+                }
+                problem = "left \"\(residue)\" in the text"
+            } else {
+                problem = "output rejected: \(verdict.reason)"
+            }
+            guard !reference.isEmpty else { return Result(text: nil, status: "model " + problem) }
+            // Second try, from the text with the corrections already applied.
+            let again = await runTimed(reference, spokenCommands: spokenCommands, style: style, part: part, of: parts, seconds: seconds)
+            if case .text(let second) = again {
+                let v2 = PolishValidator.evaluate(second, original: reference, reference: reference)
+                if let text = v2.text, PolishValidator.correctionResidue(in: text, reference: reference) == nil {
+                    return Result(text: text, status: "ok on second try (first: " + problem + ")")
+                }
+            }
+            return Result(text: nil, status: "model " + problem + " (twice)")
         }
     }
     #endif

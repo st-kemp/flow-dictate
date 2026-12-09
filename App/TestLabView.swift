@@ -41,13 +41,19 @@ struct TestLabResult: Codable, Identifiable {
     /// "pass", "partial", "fail" or nil (not graded).
     var grade: String?
     var note: String
+    /// Recognition settings in effect for this recording (Apple auto-punctuation, quiet-speech boost, ...).
+    var settings: [String: String]?
+    /// Saved audio of this recording (file name inside the test-lab-audio folder), when "Save audio" was on.
+    var audioFile: String?
 }
 
 struct TestLabExport: Codable {
-    var schemaVersion = 2
+    var schemaVersion = 3
     var exportedAt: Date
     var app: [String: String]
     var device: [String: String]
+    /// Settings at export time.
+    var settings: [String: String]?
     var results: [TestLabResult]
 }
 
@@ -60,6 +66,20 @@ enum BuildInfo {
             "commit": (info["FDGitCommit"] as? String).flatMap { $0.isEmpty || $0.contains("$(") ? nil : $0 } ?? "local",
             "aiAvailable": LLMPolisher.isAvailable ? "yes" : "no",
             "aiAvailability": LLMPolisher.availabilityDescription,
+        ]
+    }
+
+    /// Current recognition / cleanup settings.
+    static var settings: [String: String] {
+        [
+            "appleAutoPunctuation": Prefs.bool(Prefs.autoPunctuation, default: false) ? "on" : "off",
+            "boostQuietSpeech": Prefs.bool(Prefs.boostQuiet) ? "on" : "off",
+            "voiceProcessing": Prefs.bool(Prefs.voiceProcessing, default: false) ? "on" : "off",
+            "contextualStrings": String(Prefs.vocabularyWords.count),
+            "sessionMinutes": String(Prefs.sessionLength),
+            "cleanupEngine": Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID),
+            "speechEngine": Prefs.string(Prefs.speechEngine, default: SpeechEngines.defaultID),
+            "saveAudio": Prefs.bool(Prefs.saveAudio, default: false) ? "on" : "off",
         ]
     }
 
@@ -127,7 +147,8 @@ final class TestLabStore: ObservableObject {
             script: prompt.script, expected: prompt.expected, raw: d.lastRaw, rules: d.lastRulesText, final: d.finalText,
             usedAI: d.usedAIPolish, engine: d.lastEngine, engineOutputs: d.lastEngineRuns, aiStatus: d.lastAIStatus, aiCleanupEnabled: Prefs.bool(Prefs.aiPolish),
             spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation), style: d.lastStyle.rawValue,
-            speechSeconds: d.lastSpeechSeconds, cleanupSeconds: d.lastCleanupSeconds, grade: nil, note: ""
+            speechSeconds: d.lastSpeechSeconds, cleanupSeconds: d.lastCleanupSeconds, grade: nil, note: "",
+            settings: d.lastSettings.mapValues { "\($0)" }, audioFile: d.lastAudioFile
         ))
     }
 
@@ -140,7 +161,8 @@ final class TestLabStore: ObservableObject {
     func clear() { results = [] }
 
     var exportData: Data {
-        let export = TestLabExport(exportedAt: Date(), app: BuildInfo.app, device: BuildInfo.device, results: results)
+        let export = TestLabExport(exportedAt: Date(), app: BuildInfo.app, device: BuildInfo.device,
+                                   settings: BuildInfo.settings, results: results)
         return (try? Self.encoder.encode(export)) ?? Data()
     }
 
@@ -155,6 +177,10 @@ final class TestLabStore: ObservableObject {
             lines.append("")
             lines.append("## \(r.promptId) (attempt \(r.attempt)) · \(r.grade ?? "not graded") · style \(r.style) · engine \(r.engine)")
             lines.append("Tags: \(r.tags.joined(separator: ", "))")
+            if let st = r.settings, !st.isEmpty {
+                lines.append("Settings: " + st.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))
+            }
+            if let a = r.audioFile { lines.append("Audio: \(a)") }
             lines.append("Speech \(String(format: "%.1f", r.speechSeconds)) s, cleanup \(String(format: "%.1f", r.cleanupSeconds)) s · \(r.aiStatus)")
             lines.append("Script: \(r.script)")
             lines.append("Raw: \(r.raw)")
@@ -177,6 +203,22 @@ final class TestLabStore: ObservableObject {
         return [json, md]
     }
 
+    static var audioDirectory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("test-lab-audio")
+    }
+
+    /// The .m4a for the next recording of this prompt, when "Save audio" is on.
+    func nextAudioURL(for prompt: TestLabPrompt) -> URL? {
+        guard Prefs.bool(Prefs.saveAudio, default: false) else { return nil }
+        let attempt = results.filter { $0.promptId == prompt.id }.count + 1
+        return Self.audioDirectory.appendingPathComponent("\(prompt.id)-\(attempt).m4a")
+    }
+
+    var audioURLs: [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: Self.audioDirectory, includingPropertiesForKeys: nil)) ?? []
+        return all.filter { $0.pathExtension == "m4a" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
     private func persist() {
         try? exportData.write(to: Self.resultsURL, options: .atomic)
     }
@@ -188,6 +230,7 @@ struct TestLabView: View {
     @EnvironmentObject private var dictation: DictationController
     @StateObject private var lab = TestLabStore()
     @AppStorage(Prefs.aiPolish) private var aiPolish = true
+    @AppStorage(Prefs.saveAudio) private var saveAudio = false
     @State private var index = 0
     @State private var waitingForResult = false
     @State private var exportURLs: [URL] = []
@@ -232,8 +275,11 @@ struct TestLabView: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text("Prompt \(index + 1) of \(lab.prompts.count) · \(done) recorded")
                 .font(.caption).foregroundStyle(Color.secondary)
-            Text("Style: \(StyleStore.current.title) · AI cleanup \(aiPolish ? "on" : "off")")
+            Text("Style: \(StyleStore.current.title) · AI cleanup \(aiPolish ? "on" : "off") · Apple punctuation \(Prefs.bool(Prefs.autoPunctuation, default: false) ? "on" : "off") · quiet boost \(Prefs.bool(Prefs.boostQuiet) ? "on" : "off")")
                 .font(.caption).foregroundStyle(Color.secondary)
+            Toggle("Save audio of each recording (.m4a)", isOn: $saveAudio)
+                .font(.caption)
+                .accessibilityIdentifier("labSaveAudio")
         }
     }
 
@@ -264,6 +310,7 @@ struct TestLabView: View {
                     waitingForResult = true
                     Task { await dictation.stopListening() }
                 } else {
+                    dictation.pendingAudioURL = lab.nextAudioURL(for: lab.prompts[index])
                     Task { await dictation.startListening() }
                 }
             } label: {
@@ -315,6 +362,11 @@ struct TestLabView: View {
                 }
                 .accessibilityIdentifier("labExport")
             }
+            if !lab.audioURLs.isEmpty {
+                ShareLink(items: lab.audioURLs) {
+                    Label("Export audio (\(lab.audioURLs.count) files)", systemImage: "waveform")
+                }
+            }
             Button {
                 UIPasteboard.general.string = String(data: lab.exportData, encoding: .utf8)
                 copied = true
@@ -354,6 +406,10 @@ private struct ResultCard: View {
             CompareBlock(title: "Final", text: result.final)
             CompareBlock(title: "Raw transcript", text: result.raw)
             CompareBlock(title: "Rules only", text: result.rules)
+            if let st = result.settings, !st.isEmpty {
+                Text(st.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(Color.secondary)
+            }
             Text(String(format: "Speech %.1f s · cleanup %.1f s · ", result.speechSeconds, result.cleanupSeconds) + result.aiStatus)
                 .font(.caption).foregroundStyle(Color.secondary)
             Picker("Grade", selection: $grade) {

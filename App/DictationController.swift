@@ -8,33 +8,18 @@ enum DictationError: LocalizedError {
     var errorDescription: String? { "No microphone input is available." }
 }
 
-/// Lets the real-time audio tap feed whichever recognition request is current (none while the session idles).
-final class RequestBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-
-    func set(_ newValue: SFSpeechAudioBufferRecognitionRequest?) {
-        lock.lock(); request = newValue; lock.unlock()
-    }
-
-    func append(_ buffer: AVAudioPCMBuffer) {
-        lock.lock(); let current = request; lock.unlock()
-        current?.append(buffer)
-    }
-}
-
-/// Live dictation with Apple's Speech framework, in sessions.
+/// Live dictation in sessions.
 ///
 /// A session keeps the microphone engine running with the audio session active (UIBackgroundModes = audio), so the
-/// app stays alive in the background for a few minutes. While a session is active the keyboard starts and stops
-/// recording with Darwin notifications, without leaving the app the user is typing in. Each result goes to the
+/// app stays alive in the background. While a session is active the keyboard starts and stops recording with Darwin
+/// notifications, without leaving the app the user is typing in. The app answers the keyboard's ping with its state, so
+/// the keyboard knows a session is alive even when the App Group isn't shared (free signing). Each result goes to the
 /// App Group (HandoffStore) and the clipboard with a marker, then dictationFinished tells the keyboard to insert it.
+///
+/// Speech recognition is a SpeechEngine (Apple Speech now) and cleanup a CleanupEngine, both chosen in Settings.
 @MainActor
 final class DictationController: ObservableObject {
     enum Phase { case idle, ready, listening, processing }
-
-    /// An idle session ends after this long without recording.
-    static let sessionTimeout: TimeInterval = 8 * 60
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var liveText = ""
@@ -49,33 +34,43 @@ final class DictationController: ObservableObject {
     @Published private(set) var lastCleanupSeconds: Double = 0
     @Published private(set) var lastEngine = "rules"
     @Published private(set) var lastEngineRuns: [EngineRun] = []
+    /// Name of the saved audio file of the last recording (Test Lab, when enabled), relative to Documents.
+    @Published private(set) var lastAudioFile: String?
+    /// The settings that applied to the last recording (included in Test Lab exports).
+    private(set) var lastSettings: [String: Any] = [:]
     /// Bumped after every finished dictation (the Test Lab waits on it).
     @Published private(set) var resultCounter = 0
     @Published private(set) var sessionEndsAt: Date?
     @Published var errorMessage: String?
+
+    /// Shown instead of the home screen when the keyboard opened the app ("Recording started — returning…").
+    @Published var showHandoff = false
+    @Published private(set) var handoffMessage = "Recording started — returning…"
+    @Published private(set) var handoffReturned = false
+    @Published private(set) var lastReturnReport = "No automatic return attempted yet."
+    @Published private(set) var keyboardPingResult = "Not tested yet."
+
     /// The Test Lab turns this off so its recordings don't go to the keyboard, clipboard or History.
     var deliversResults = true
+    /// The Test Lab sets this to have the next recording's audio saved there (.m4a).
+    var pendingAudioURL: URL?
 
     var isSessionActive: Bool { phase != .idle }
     var isNotRecording: Bool { phase == .idle || phase == .ready }
 
     private let engine = AVAudioEngine()
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-    private let requestBox = RequestBox()
+    private let tap = TapContext()
     private let store = HandoffStore()
-    private var task: SFSpeechRecognitionTask?
-    private var currentRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var currentSegment: UUID?
-    private var segmentFinished = false
-    /// Joins utterances: on iOS 18+ on-device recognition restarts bestTranscription after every pause.
-    private var transcript = TranscriptAccumulator()
-    private var recentRestarts: [Date] = []
+    private var speech: SpeechEngine?
+    private var sink: AudioFileSink?
     private var recordingStartedAt = Date()
     private var isStarting = false
     private var isStopping = false
     private var heartbeat: Timer?
     private var observers: [DarwinObserver] = []
     private var interruptionObserver: NSObjectProtocol?
+    private var voiceProcessingActive = false
+    private var pingSentAt = Date()
 
     init() {
         store.setState(.none)
@@ -89,7 +84,23 @@ final class DictationController: ObservableObject {
             DarwinObserver(name: DarwinName.endSessionRequested) { [weak self] in
                 Task { @MainActor in await self?.endSession() }
             },
+            // The keyboard asks "is a session alive?" and gets the answer in the notification name itself.
+            DarwinObserver(name: DarwinName.ping) { [weak self] in
+                Task { @MainActor in self?.answerPing() }
+            },
+            DarwinObserver(name: DarwinName.keyboardPong) { [weak self] in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.keyboardPingResult = String(format: "Keyboard answered in %.0f ms", Date().timeIntervalSince(self.pingSentAt) * 1000)
+                }
+            },
         ]
+        // The keyboard announces style changes by name when there is no App Group.
+        for style in WritingStyle.allCases {
+            observers.append(DarwinObserver(name: DarwinName.style(style.rawValue)) {
+                StyleStore.current = style
+            })
+        }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -105,17 +116,31 @@ final class DictationController: ObservableObject {
 
     // MARK: - Public
 
+    /// flowdictate://dictate?from=keyboard&host=<bundle id>&style=<style>   (also: stop, session)
     func handle(url: URL) {
         guard url.scheme?.lowercased() == AppConfig.urlScheme.lowercased() else { return }
-        if let styleName = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "style" })?.value,
-           let style = WritingStyle(rawValue: styleName) {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first(where: { $0.name == name })?.value }
+        if let styleName = value("style"), let style = WritingStyle(rawValue: styleName) {
             StyleStore.current = style // the App Group may be missing with free signing
         }
+        let fromKeyboard = value("from") == "keyboard"
+        let openedAt = Date()
         switch url.host {
-        case "stop": Task { await stopListening() }
-        case "session": Task { await activateSession() }
-        default: Task { await startListening() }
+        case "stop":
+            Task { await stopListening() }
+        case "session":
+            Task { await activateSession() }
+        default:
+            if fromKeyboard {
+                handoffMessage = "Recording started — returning…"
+                handoffReturned = false
+                showHandoff = true
+            }
+            Task {
+                await startListening()
+                if fromKeyboard { await returnToHost(hint: value("host"), openedAt: openedAt) }
+            }
         }
     }
 
@@ -135,16 +160,7 @@ final class DictationController: ObservableObject {
             return false
         }
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationError.noMicrophone }
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.makeTapBlock(requestBox))
-            engine.prepare()
-            try engine.start()
+            try startAudio(useVoiceProcessing: Prefs.bool(Prefs.voiceProcessing, default: false))
         } catch {
             teardownAudio()
             errorMessage = "Couldn't start dictation: \(error.localizedDescription)"
@@ -161,17 +177,43 @@ final class DictationController: ObservableObject {
         isStarting = true
         defer { isStarting = false }
         guard await activateSession() else { return }
-        guard let recognizer, recognizer.isAvailable else {
+
+        let speechEngine = SpeechEngines.make(id: Prefs.string(Prefs.speechEngine, default: SpeechEngines.defaultID))
+        let config = SpeechConfig(addsPunctuation: Prefs.bool(Prefs.autoPunctuation, default: false),
+                                  contextualStrings: Prefs.vocabularyWords)
+        speechEngine.onTranscript = { [weak self] text in self?.liveText = text }
+        speechEngine.onProblem = { [weak self] message in
+            guard let self else { return }
+            self.errorMessage = message
+            Task { await self.stopListening() }
+        }
+        errorMessage = nil
+        liveText = ""; finalText = ""
+        lastRaw = ""; lastRulesText = ""; lastAIStatus = ""; lastAudioFile = nil
+        guard speechEngine.begin(config) else {
             errorMessage = "Speech recognition is unavailable right now."
             return
         }
-        errorMessage = nil
-        transcript = TranscriptAccumulator(); liveText = ""; finalText = ""; recentRestarts = []
-        lastRaw = ""; lastRulesText = ""; lastAIStatus = ""
+        speech = speechEngine
+
+        let boost = Prefs.bool(Prefs.boostQuiet)
+        if let url = pendingAudioURL {
+            sink = AudioFileSink(url: url, format: engine.inputNode.outputFormat(forBus: 0))
+            pendingAudioURL = nil
+        }
+        lastSettings = [
+            "speechEngine": speechEngine.id,
+            "appleAutoPunctuation": config.addsPunctuation,
+            "boostQuietSpeech": boost,
+            "voiceProcessing": voiceProcessingActive,
+            "contextualStrings": config.contextualStrings.count,
+            "sessionMinutes": Prefs.sessionLength,
+            "cleanupEngine": Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID),
+        ]
         recordingStartedAt = Date()
         phase = .listening
         publishState()
-        startRecognitionSegment(using: recognizer)
+        tap.configure(speech: speechEngine, normalize: boost, sink: sink)
     }
 
     func stopListening() async {
@@ -183,22 +225,17 @@ final class DictationController: ObservableObject {
         let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "FinishDictation", expirationHandler: nil)
         defer { UIApplication.shared.endBackgroundTask(backgroundTask) }
 
-        // The engine keeps running for the session; just stop feeding the recognizer.
-        requestBox.set(nil)
-        currentRequest?.endAudio()
+        // The engine keeps running for the session; just stop feeding the recognizer (and the audio file).
+        lastSettings["finalGain"] = Double(tap.currentGain)
+        tap.configure(speech: nil, normalize: false, sink: nil)
         lastSpeechSeconds = Date().timeIntervalSince(recordingStartedAt)
-        var waited = 0
-        while currentSegment != nil, !segmentFinished, waited < 40 { // up to 4 s for the final result
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            waited += 1
+        let raw = await speech?.finish() ?? ""
+        speech = nil
+        if let sink {
+            sink.close()
+            lastAudioFile = sink.url.lastPathComponent
+            self.sink = nil
         }
-        task?.cancel()
-        task = nil
-        currentRequest = nil
-        currentSegment = nil
-        transcript.finish()
-        let raw = transcript.text
-        transcript = TranscriptAccumulator()
         lastRaw = raw
         lastAIStatus = "Cleaning up…"
 
@@ -226,6 +263,7 @@ final class DictationController: ObservableObject {
             HistoryStore.append(HistoryEntry(id: id, date: Date(), text: result.text, raw: raw,
                                              style: style.rawValue, usedAI: result.usedAI))
         }
+        // The session stays alive after a dictation: the next tap on the keyboard records without leaving the app.
         phase = engine.isRunning ? .ready : .idle
         if phase == .ready { extendSession() }
         publishState()
@@ -240,75 +278,118 @@ final class DictationController: ObservableObject {
         teardownAudio()
     }
 
-    // MARK: - Recognition
+    // MARK: - Return to the host app
 
-    private func startRecognitionSegment(using recognizer: SFSpeechRecognizer) {
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.taskHint = .dictation
-        request.addsPunctuation = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
-        let segment = UUID()
-        currentSegment = segment
-        segmentFinished = false
-        currentRequest = request
-        transcript.beginTask()
-        requestBox.set(request)
-        task = recognizer.recognitionTask(with: request, resultHandler: Self.makeResultHandler(owner: self, segment: segment))
-    }
+    func dismissHandoff() { showHandoff = false }
 
-    private func handleResult(segment: UUID, text: String?, utteranceEnded: Bool, isFinal: Bool, failed: Bool) {
-        guard segment == currentSegment else { return }
-        if let text { transcript.update(text, utteranceEnded: utteranceEnded, isFinal: isFinal) }
-        liveText = transcript.text
-        guard isFinal || failed else { return }
-
-        transcript.finish()
-        liveText = transcript.text
-        segmentFinished = true
-        requestBox.set(nil)
-
-        // The recognizer ended on its own (long pause, time limit, "no speech" error): keep listening with a new
-        // task. Only give up if it keeps failing immediately (10 restarts within 10 seconds).
-        guard phase == .listening, !isStopping else { return }
-        let now = Date()
-        recentRestarts = recentRestarts.filter { now.timeIntervalSince($0) < 10 } + [now]
-        guard recentRestarts.count < 10 else {
-            errorMessage = "Speech recognition keeps stopping. Kept what was heard so far."
-            Task { await stopListening() }
+    private func returnToHost(hint: String?, openedAt: Date) async {
+        guard phase == .listening || phase == .ready || phase == .processing else {
+            handoffMessage = errorMessage ?? "Couldn't start recording."
             return
         }
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard let self, self.phase == .listening, !self.isStopping, let recognizer = self.recognizer else { return }
-            self.startRecognitionSegment(using: recognizer)
+        guard Prefs.bool(Prefs.autoReturn) else {
+            lastReturnReport = "Auto-return is off in Settings."
+            handoffMessage = "Recording started. Swipe back to your app (or tap its name at the top left)."
+            return
+        }
+        let report = await HostReturn.attempt(hostHint: hint, startedAt: openedAt)
+        lastReturnReport = report.summary
+        handoffReturned = report.returned
+        if report.returned {
+            // iOS moves this app to the background by itself; leave the overlay up for a moment in case it doesn't.
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if UIApplication.shared.applicationState == .active {
+                handoffMessage = "Recording started. Swipe back to your app."
+            }
+        } else {
+            handoffMessage = "Recording started. Swipe back to your app: use the back arrow at the top left, or swipe along the bottom edge."
         }
     }
 
-    // Built outside the main actor: these closures run on audio / recognizer threads.
-    nonisolated private static func makeTapBlock(_ box: RequestBox) -> AVAudioNodeTapBlock {
-        return { buffer, _ in box.append(buffer) }
+    // MARK: - Ping / diagnostics
+
+    /// The keyboard's "is a session alive?" question. Silence means no session.
+    private func answerPing() {
+        switch phase {
+        case .idle: return
+        case .ready: DarwinNotifier.post(DarwinName.pongReady)
+        case .listening: DarwinNotifier.post(DarwinName.pongRecording)
+        case .processing: DarwinNotifier.post(DarwinName.pongProcessing)
+        }
     }
 
-    nonisolated private static func makeResultHandler(
-        owner: DictationController, segment: UUID
-    ) -> (SFSpeechRecognitionResult?, Error?) -> Void {
-        return { [weak owner] result, error in
-            let text = result?.bestTranscription.formattedString
-            let isFinal = result?.isFinal ?? false
-            // iOS 18+ marks the end of each utterance with metadata (and real confidences); the next result
-            // starts a new transcription.
-            let utteranceEnded = result.map { r in
-                r.speechRecognitionMetadata != nil || (r.bestTranscription.segments.first?.confidence ?? 0) > 0
-            } ?? false
-            let failed = error != nil
-            guard let owner else { return }
-            Task { @MainActor in
-                owner.handleResult(segment: segment, text: text, utteranceEnded: utteranceEnded, isFinal: isFinal, failed: failed)
+    func pingKeyboard() {
+        pingSentAt = Date()
+        keyboardPingResult = "Waiting for the keyboard…"
+        DarwinNotifier.post(DarwinName.keyboardPing)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, self.keyboardPingResult == "Waiting for the keyboard…" else { return }
+            self.keyboardPingResult = "No answer: the keyboard isn't visible, or Darwin notifications don't reach it."
+        }
+    }
+
+    var diagnosticLines: [DiagLine] {
+        var lines = Diagnostics.baseLines()
+        lines.append(DiagLine(label: "Session", value: String(describing: phase) + (sessionEndsAt.map { ", ends " + $0.formatted(date: .omitted, time: .shortened) } ?? (isSessionActive ? ", until stopped" : "")),
+                              status: isSessionActive ? .ok : .warn))
+        lines.append(DiagLine(label: "Audio engine running", value: engine.isRunning ? "yes" : "no", status: engine.isRunning ? .ok : .warn))
+        lines.append(DiagLine(label: "Voice processing", value: voiceProcessingActive ? "on" : "off"))
+        lines.append(DiagLine(label: "Keyboard ping", value: keyboardPingResult))
+        lines.append(DiagLine(label: "Last auto-return", value: lastReturnReport))
+        lines.append(DiagLine(label: "Remote-keyboard observer", value: HostAppObserver.shared.isAvailable ? "attached" : "not available",
+                              status: HostAppObserver.shared.isAvailable ? .ok : .warn))
+        lines.append(DiagLine(label: "Last host app seen", value: HostAppObserver.shared.lastBundle ?? "none"))
+        if let kb = SharedFiles.read("diag-keyboard.json") {
+            let t = kb["time"] as? Double ?? 0
+            lines.append(DiagLine(label: "Keyboard report", value: (kb["summary"] as? String ?? "?") + " (" + Diagnostics.format(Date().timeIntervalSince1970 - t) + " ago)"))
+        }
+        return lines
+    }
+
+    // MARK: - Audio
+
+    private func startAudio(useVoiceProcessing: Bool) throws {
+        let boost = Prefs.bool(Prefs.boostQuiet)
+        let session = AVAudioSession.sharedInstance()
+        voiceProcessingActive = false
+        if useVoiceProcessing {
+            // Noise suppression + automatic gain control. Experimental: if it can't start, fall back to the plain input.
+            do {
+                try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.duckOthers, .defaultToSpeaker])
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
+                let input = engine.inputNode
+                try input.setVoiceProcessingEnabled(true)
+                input.isVoiceProcessingAGCEnabled = true
+                try installTapAndStart()
+                voiceProcessingActive = true
+                return
+            } catch {
+                teardownAudio()
+                try? engine.inputNode.setVoiceProcessingEnabled(false)
             }
         }
+        // .measurement turns the system's own gain and filtering off; with the software gain on, the default mode is
+        // better for quiet speech, because the system may lift it too.
+        try session.setCategory(.record, mode: boost ? .default : .measurement, options: [.duckOthers])
+        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        try? engine.inputNode.setVoiceProcessingEnabled(false)
+        try installTapAndStart()
+    }
+
+    private func installTapAndStart() throws {
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationError.noMicrophone }
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.makeTapBlock(tap))
+        engine.prepare()
+        try engine.start()
+    }
+
+    // Built outside the main actor: this closure runs on the audio thread.
+    nonisolated private static func makeTapBlock(_ tap: TapContext) -> AVAudioNodeTapBlock {
+        return { buffer, _ in tap.handle(buffer) }
     }
 
     // MARK: - Session state
@@ -327,12 +408,15 @@ final class DictationController: ObservableObject {
         DarwinNotifier.post(DarwinName.stateChanged)
     }
 
+    /// An idle session ends after the length chosen in Settings (never when set to "until stopped").
     private func extendSession() {
-        sessionEndsAt = Date().addingTimeInterval(Self.sessionTimeout)
+        let minutes = Prefs.sessionLength
+        sessionEndsAt = minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil
     }
 
     private func startHeartbeat() {
         publishState()
+        Diagnostics.writeOwnProbe()
         heartbeat?.invalidate()
         heartbeat = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -348,7 +432,9 @@ final class DictationController: ObservableObject {
     }
 
     private func teardownAudio() {
-        requestBox.set(nil)
+        tap.configure(speech: nil, normalize: false, sink: nil)
+        speech?.cancel(); speech = nil
+        sink?.close(); sink = nil
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

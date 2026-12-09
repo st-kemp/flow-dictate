@@ -1,0 +1,103 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @EnvironmentObject private var dictation: DictationController
+    @AppStorage(Prefs.aiPolish) private var aiPolish = true
+    @AppStorage(Prefs.spokenPunctuation) private var spokenPunctuation = true
+    @AppStorage(Prefs.autoPunctuation) private var autoPunctuation = false
+    @AppStorage(Prefs.boostQuiet) private var boostQuiet = true
+    @AppStorage(Prefs.voiceProcessing) private var voiceProcessing = false
+    @AppStorage(Prefs.sessionMinutes) private var sessionMinutes = Prefs.defaultSessionMinutes
+    @AppStorage(Prefs.autoReturn) private var autoReturn = true
+    @AppStorage(Prefs.saveAudio) private var saveAudio = false
+    @AppStorage(Prefs.cleanupEngine) private var cleanupEngine = CleanupEngines.defaultID
+    @AppStorage(Prefs.speechEngine) private var speechEngine = SpeechEngines.defaultID
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Speech engine", selection: $speechEngine) {
+                    ForEach(SpeechEngines.infos) { Text($0.displayName).tag($0.id) }
+                }
+                Toggle("Apple auto-punctuation", isOn: $autoPunctuation)
+                    .accessibilityIdentifier("autoPunctuationToggle")
+                Toggle("Boost quiet speech", isOn: $boostQuiet)
+                Toggle("Voice processing (experimental)", isOn: $voiceProcessing)
+            } header: {
+                Text("Speech recognition")
+            } footer: {
+                Text("Auto-punctuation lets Apple's recognizer add commas and periods itself. Off, cleanup gets plain words and punctuates them (Apple often splits sentences in the wrong places). Boost quiet speech raises soft or whispered speech before it is recognized. Voice processing adds the system's noise suppression and automatic gain; it applies the next time a session starts.")
+            }
+
+            Section {
+                Toggle("AI cleanup", isOn: $aiPolish)
+                Picker("Cleanup engine", selection: $cleanupEngine) {
+                    ForEach(CleanupEngines.all, id: \.id) { engine in
+                        Text(engine.displayName + (engine.isAvailable ? "" : " (unavailable)")).tag(engine.id)
+                    }
+                }
+                Toggle("Spoken punctuation (\"comma\", \"new line\")", isOn: $spokenPunctuation)
+            } header: {
+                Text("Cleanup")
+            } footer: {
+                Text(LLMPolisher.availabilityDescription)
+            }
+
+            Section {
+                NavigationLink("Custom vocabulary") { VocabularyEditor() }
+            } footer: {
+                Text("Names and words you say often. They are passed to the recognizer as hints and spelled exactly as written in cleanup.")
+            }
+
+            Section {
+                Picker("Session length", selection: $sessionMinutes) {
+                    Text("8 minutes").tag(8)
+                    Text("30 minutes").tag(30)
+                    Text("1 hour").tag(60)
+                    Text("Until stopped").tag(0)
+                }
+                .accessibilityIdentifier("sessionLengthPicker")
+                Toggle("Return to the app I was typing in", isOn: $autoReturn)
+            } header: {
+                Text("Session")
+            } footer: {
+                Text("While a session is active the keyboard dictates without opening this app, and the microphone indicator stays on. Return uses private iOS APIs and may not work on every iOS version; if it doesn't, the screen tells you to swipe back.")
+            }
+
+            Section("Developer") {
+                Toggle("Save audio in Test Lab (.m4a)", isOn: $saveAudio)
+                NavigationLink {
+                    TestLabView()
+                } label: {
+                    Label("Test Lab", systemImage: "checklist")
+                }
+                NavigationLink {
+                    DiagnosticsView()
+                } label: {
+                    Label("Diagnostics", systemImage: "stethoscope")
+                }
+                .accessibilityIdentifier("diagnosticsLink")
+            }
+        }
+        .navigationTitle("Settings")
+    }
+}
+
+struct VocabularyEditor: View {
+    @AppStorage(Prefs.vocabulary) private var vocabulary = Prefs.defaultVocabulary
+
+    var body: some View {
+        Form {
+            Section {
+                TextEditor(text: $vocabulary)
+                    .frame(minHeight: 220)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+            } footer: {
+                Text("One word or phrase per line (up to 100). Capitalize them the way they should be spelled, for example \"Stephen Kemp\".")
+            }
+            Button("Reset to defaults") { vocabulary = Prefs.defaultVocabulary }
+        }
+        .navigationTitle("Custom vocabulary")
+    }
+}

@@ -15,10 +15,13 @@ struct CleanupRequest {
     let raw: String
     let spokenPunctuation: Bool
     let style: WritingStyle
+    /// The user's custom vocabulary (names, product words): spelled as written.
+    var vocabulary: [String] = []
 }
 
-/// A cleanup engine. The pipeline runs the preferred engine and falls back to "rules".
-/// A later build adds an onboard open model ("onboard-llm") and an engine picker.
+/// A cleanup engine. The pipeline runs the selected engine and falls back to "rules".
+/// An onboard open model drops in as another CleanupEngine: implement clean(_:), add it to CleanupEngines.all, and it
+/// appears in the Settings picker (and in Test Lab exports under its id).
 protocol CleanupEngine {
     var id: String { get }
     var displayName: String { get }
@@ -34,7 +37,9 @@ struct RulesEngine: CleanupEngine {
 
     func clean(_ request: CleanupRequest) async -> EngineRun {
         let start = Date()
-        let text = TextPipeline.rules(request.raw, spokenPunctuation: request.spokenPunctuation)
+        let cleaned = TextPipeline.rules(request.raw, spokenPunctuation: request.spokenPunctuation, vocabulary: request.vocabulary)
+        // Layout only (closing period, paragraph breaks, trailing spaces); question marks are the recognizer's.
+        let text = PostPolish.finish(cleaned, paragraphs: true, fixQuestions: false)
         return EngineRun(engine: id, text: text, status: "ok", seconds: Date().timeIntervalSince(start))
     }
 }
@@ -47,15 +52,27 @@ struct AppleFoundationModelEngine: CleanupEngine {
 
     func clean(_ request: CleanupRequest) async -> EngineRun {
         let start = Date()
-        let result = await LLMPolisher.polish(raw: request.raw, spokenCommands: request.spokenPunctuation, style: request.style)
-        return EngineRun(engine: id, text: result.text, status: result.status, seconds: Date().timeIntervalSince(start))
+        let result = await LLMPolisher.polish(raw: request.raw, spokenCommands: request.spokenPunctuation,
+                                              style: request.style, vocabulary: request.vocabulary)
+        var text = result.text
+        if let t = text {
+            text = PostPolish.finish(t, paragraphs: true, fixQuestions: !TextPipeline.rawHasQuestion(request.raw))
+        }
+        return EngineRun(engine: id, text: text, status: result.status, seconds: Date().timeIntervalSince(start))
     }
 }
 
 enum CleanupEngines {
     static let rules = RulesEngine()
     static let appleFM = AppleFoundationModelEngine()
+    /// Register new engines here (for example an onboard open model).
     static let all: [CleanupEngine] = [rules, appleFM]
+    static let defaultID = "apple-fm"
 
     static func engine(id: String) -> CleanupEngine? { all.first { $0.id == id } }
+
+    /// The engine chosen in Settings (Apple Intelligence unless changed).
+    static var selected: CleanupEngine {
+        engine(id: Prefs.string(Prefs.cleanupEngine, default: defaultID)) ?? appleFM
+    }
 }

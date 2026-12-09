@@ -92,7 +92,7 @@ final class TextCleanerTests: XCTestCase {
     func testScratchThatIsBounded() {
         XCTAssertEqual(clean("thanks for the update i'll review it tomorrow scratch that"), "Thanks for the update.")
         XCTAssertEqual(clean("pick up milk eggs and bread scratch that just milk and eggs"), "Pick up just milk and eggs.")
-        XCTAssertEqual(clean("call dave scratch that call sarah"), "Call sarah.")
+        XCTAssertEqual(clean("call dave scratch that call sarah"), "Call Sarah.")
         XCTAssertEqual(clean("we start testing next week i also need to schedule a meeting with the design team scratch that i'll just send them an email"),
                        "We start testing next week I'll just send them an email.")
         // Never wipes the whole message, and "scratch that itch" is a verb phrase.
@@ -101,9 +101,9 @@ final class TextCleanerTests: XCTestCase {
     }
 
     func testGreetingIsNeverDeleted() {
-        XCTAssertEqual(clean("hey mike no wait i mean hi john"), "Hey mike hi john.")
+        XCTAssertEqual(clean("hey mike no wait i mean hi john"), "Hey Mike hi John.")
         XCTAssertEqual(clean("Hi Mike. Scratch that. Hello John."), "Hi Mike. Scratch that. Hello John.") // left for the AI pass
-        XCTAssertEqual(clean("hi sarah scratch that"), "Hi sarah scratch that.")
+        XCTAssertEqual(clean("hi sarah scratch that"), "Hi Sarah scratch that.")
     }
 
     func testNumberAndTimeCorrections() {
@@ -118,7 +118,7 @@ final class TextCleanerTests: XCTestCase {
     }
 
     func testMarkersWithoutCommas() {
-        XCTAssertEqual(clean("send the report to john actually make that mary"), "Send the report to mary.")
+        XCTAssertEqual(clean("send the report to john actually make that mary"), "Send the report to Mary.")
         XCTAssertEqual(clean("tell the team the deadline is friday sorry thursday"), "Tell the team the deadline is Thursday.")
         XCTAssertEqual(clean("i think we should hire him actually make that i know we should hire him"), "I know we should hire him.")
         XCTAssertEqual(clean("We're flying to Boston, no wait, Chicago, on Friday."), "We're flying to Chicago on Friday.")
@@ -150,7 +150,7 @@ final class TextCleanerTests: XCTestCase {
 
     func testNewParagraphAndSignOff() {
         XCTAssertEqual(clean("hi sarah comma new paragraph see you soon period new paragraph best comma new line stephen"),
-                       "Hi sarah,\n\nSee you soon.\n\nBest,\nStephen")
+                       "Hi Sarah,\n\nSee you soon.\n\nBest,\nStephen")
     }
 
     func testWeekdaysAndMonthsCapitalized() {

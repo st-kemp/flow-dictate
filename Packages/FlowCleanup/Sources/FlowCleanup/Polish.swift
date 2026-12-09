@@ -13,9 +13,11 @@ public enum PolishPrompt {
     1. Remove filler words (um, uh, er, like, you know, I mean, so, okay) and stutters or repeated words.
     2. Apply spoken self-corrections. When the speaker says "no wait", "actually", "sorry", "I mean", "make that", \
     "scratch that", "never mind" or similar, keep only what they finally meant and delete only the words they took back. \
-    Keep everything else.
+    Keep everything else. Never leave the correction words themselves ("no wait", "scratch that") in the text.
     3. Fix punctuation and capitalization (sentence starts, names, places, days, months, "I"). Split run-on speech into \
-    sentences and add question marks to questions. Fix obvious speech-recognition mistakes.
+    sentences. The transcript may have no punctuation or capital letters at all: punctuate every sentence, end statements \
+    with a period, and use a question mark only for real questions (never for a statement). Fix obvious \
+    speech-recognition mistakes.
     4. Break long dictation into short paragraphs where the topic changes, with a blank line between paragraphs.
     5. When the speaker is clearly listing items or steps (first, second, third; number one, number two; "bullet point"; \
     or "we need three things"), write a list: one item per line, starting with "- " for items or "1. ", "2. " for steps \
@@ -35,6 +37,12 @@ public enum PolishPrompt {
     Examples:
     Transcript: um so book a table for four no wait five people at seven thirty
     Text: Book a table for five people at 7:30.
+
+    Transcript: call dave scratch that call sarah and tell her the files are ready
+    Text: Call Sarah and tell her the files are ready.
+
+    Transcript: lets meet on monday no wait make that tuesday at three
+    Text: Let's meet on Tuesday at three.
 
     Transcript: for the launch we need three things first finalize pricing second get legal to sign off and third schedule the email also tell support
     Text: For the launch we need three things:
@@ -132,6 +140,10 @@ public enum PolishChunker {
         return out
     }
 
+    static let breakWords: Set<String> = [
+        "and", "so", "but", "then", "also", "because", "anyway", "okay", "now", "alright", "plus", "although", "while",
+    ]
+
     static func startsWithContinuation(_ sentence: String) -> Bool {
         let lower = sentence.lowercased()
         var letters = ""
@@ -172,11 +184,19 @@ public enum PolishChunker {
         var start = 0
         while words.count - start > maxWords {
             var cut = min(words.count, start + target)
-            // Look back up to 30 words for a comma to cut after.
+            // Look back up to 30 words for a comma to cut after, else (unpunctuated speech) cut before a conjunction.
             var j = cut
+            var found = false
             while j > start + target - 30, j > start + 1 {
-                if words[j - 1].hasSuffix(",") || words[j - 1].hasSuffix(";") { cut = j; break }
+                if words[j - 1].hasSuffix(",") || words[j - 1].hasSuffix(";") { cut = j; found = true; break }
                 j -= 1
+            }
+            if !found {
+                j = cut
+                while j > start + target - 30, j > start + 1 {
+                    if breakWords.contains(words[j].lowercased()) { cut = j; break }
+                    j -= 1
+                }
             }
             out.append(words[start..<cut].joined(separator: " "))
             start = cut
@@ -317,6 +337,18 @@ public enum PolishValidator {
             i += 1
         }
         return count
+    }
+
+    static let strongCorrections = ["no wait", "wait no", "scratch that", "make that", "strike that", "delete that"]
+
+    /// A spoken correction that the rules applied (it is gone from the reference) but the model left in its text.
+    public static func correctionResidue(in output: String, reference: String) -> String? {
+        let out = " " + words(output).joined(separator: " ") + " "
+        let ref = " " + words(reference).joined(separator: " ") + " "
+        for marker in strongCorrections where out.contains(" " + marker + " ") && !ref.contains(" " + marker + " ") {
+            return marker
+        }
+        return nil
     }
 
     static func occurrences(of needle: String, in haystack: String) -> Int {

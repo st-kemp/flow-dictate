@@ -4,8 +4,11 @@ import UIKit
 ///
 /// Keyboard extensions cannot record audio, so dictation runs in the containing app:
 /// - No session yet: the waveform button opens the app (flowdictate://dictate), which starts a background audio
-///   session and starts recording. The user goes back with the ◀︎ link in the status bar.
+///   session, starts recording, and switches back to the app being typed in (or shows the swipe-back hint).
 /// - Session active: the button starts / stops recording with Darwin notifications without leaving the current app.
+///   Whether a session is active is decided from the app's heartbeat in the App Group when there is one, and from a
+///   Darwin ping the app answers when there isn't (free signing may not grant the group): the app is only ever
+///   opened when neither says a session is alive.
 /// - The app writes the cleaned text + an id to the App Group and posts dictationFinished; the keyboard inserts it
 ///   once (consumed ids are remembered). Without the App Group, the clipboard with a result marker is used.
 final class KeyboardViewController: UIInputViewController {
@@ -13,10 +16,12 @@ final class KeyboardViewController: UIInputViewController {
     private enum Shift { case off, once, locked }
 
     private let store = HandoffStore()
+    private let probe = SessionProbe()
     private var observers: [DarwinObserver] = []
     private var pollTimer: Timer?
     private var deleteTimer: Timer?
-    private var startFallbackTimer: Timer?
+    private var startWatch: Timer?
+    private var pollTicks = 0
 
     private var layer: Layer = .letters
     private var shift: Shift = .once
@@ -54,24 +59,40 @@ final class KeyboardViewController: UIInputViewController {
         rebuildKeys()
         observers = [
             DarwinObserver(name: DarwinName.dictationFinished) { [weak self] in self?.dictationFinished() },
-            DarwinObserver(name: DarwinName.stateChanged) { [weak self] in self?.refreshState() },
+            DarwinObserver(name: DarwinName.stateChanged) { [weak self] in
+                self?.probe.ping()
+                self?.refreshState()
+            },
+            DarwinObserver(name: DarwinName.keyboardPing) { [weak self] in
+                DarwinNotifier.post(DarwinName.keyboardPong)
+                self?.writeDiagnosticsReport()
+            },
         ]
+        statusLabel.isUserInteractionEnabled = true
+        statusLabel.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(statusLongPressed(_:))))
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        probe.ping()
         refreshState(force: true)
         insertFreshDictation()
         updateAutoShift()
+        writeDiagnosticsReport()
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshState() }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.pollTicks += 1
+            if self.pollTicks % 3 == 0 { self.probe.ping() } // keeps the session state fresh without an App Group
+            self.refreshState()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         pollTimer?.invalidate()
         pollTimer = nil
-        startFallbackTimer?.invalidate()
+        startWatch?.invalidate()
         stopDeleteRepeat()
     }
 
@@ -83,33 +104,50 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Dictation
 
+    /// The session as the keyboard sees it: the App Group heartbeat if fresh, else the app's last ping answer.
+    private var effectiveState: SessionState {
+        let shared = store.state
+        return shared != .none ? shared : probe.knownState
+    }
+
     @objc private func micTapped() {
         hideMenu()
-        switch store.state {
+        switch effectiveState {
         case .recording:
             DarwinNotifier.post(DarwinName.stopRequested)
             showProcessing()
+            probe.ping()
         case .processing:
             break
         case .ready:
+            // A live session never opens the app. If the app doesn't start recording, say so and let the user tap again.
             DarwinNotifier.post(DarwinName.startRequested)
             flash("Starting…", seconds: 2)
-            // If the app doesn't pick it up (suspended), open it instead.
-            startFallbackTimer?.invalidate()
-            startFallbackTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
-                guard let self, self.store.state != .recording else { return }
-                self.openApp()
+            startWatch?.invalidate()
+            startWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+                guard let self, self.effectiveState != .recording else { return }
+                self.probe.ping()
+                self.flash("Session not responding. Tap again.", seconds: 3)
             }
         case .none:
-            openApp()
+            // No heartbeat and no ping answer yet. Ask the app directly before deciding to open it.
+            flash("Checking session…", seconds: 1)
+            probe.query(timeout: 0.9) { [weak self] state, _ in
+                guard let self else { return }
+                if let state, state != .none {
+                    self.micTapped() // knownState is now set, so this takes the branch above
+                } else {
+                    self.openApp()
+                }
+            }
         }
     }
 
     private func openApp() {
-        guard let url = AppOpener.dictateURL() else { return }
+        guard let url = AppOpener.dictateURL(from: self) else { return }
         flash("Opening Flow Dictate…", seconds: 3)
         AppOpener.open(url, from: self) { [weak self] opened in
-            guard let self, !opened, self.store.state != .recording else { return }
+            guard let self, !opened, self.effectiveState != .recording else { return }
             self.flash(self.hasFullAccess
                 ? "Couldn't open the app. Open Flow Dictate to dictate."
                 : "Turn on Allow Full Access for Flow (iOS 26 needs it to open the app)", seconds: 6)
@@ -185,8 +223,8 @@ final class KeyboardViewController: UIInputViewController {
     private func refreshState() { refreshState(force: false) }
 
     private func refreshState(force: Bool) {
-        let state = store.state
-        if state == .recording { startFallbackTimer?.invalidate() }
+        let state = effectiveState
+        if state == .recording { startWatch?.invalidate() }
         if !force && state == shownState && transientMessage == nil && Date() > insertedUntil { return }
         applyState(state)
     }
@@ -233,7 +271,87 @@ final class KeyboardViewController: UIInputViewController {
         if let message = transientMessage {
             if Date() < message.until { text = message.text } else { transientMessage = nil }
         }
-        statusLabel.text = text
+        // A dot before the text shows a live session: green when idle, red while recording.
+        if state != .none {
+            let dot = NSMutableAttributedString(string: "● ", attributes: [
+                .foregroundColor: state == .recording ? UIColor.systemRed : UIColor.systemGreen,
+            ])
+            dot.append(NSAttributedString(string: text))
+            statusLabel.attributedText = dot
+        } else {
+            statusLabel.attributedText = nil
+            statusLabel.text = text
+        }
+        statusLabel.accessibilityLabel = (state != .none ? "Session active. " : "") + text
+    }
+
+    // MARK: - Diagnostics (long-press the status line)
+
+    private var diagnosticsLabel: UILabel?
+
+    @objc private func statusLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        showDiagnostics()
+    }
+
+    private func keyboardDiagnosticLines() -> [DiagLine] {
+        var lines = Diagnostics.baseLines()
+        lines.append(DiagLine(label: "Full Access", value: hasFullAccess ? "on" : "off", status: hasFullAccess ? .ok : .bad))
+        lines.append(DiagLine(label: "Session (as keyboard sees it)", value: effectiveState.rawValue + (store.state == .none ? " via ping" : " via shared file"),
+                              status: effectiveState == .none ? .warn : .ok))
+        let rtt = probe.lastRoundTrip.map { String(format: "%.0f ms", $0 * 1000) }
+        let age = probe.lastPongAt.map { Diagnostics.format(Date().timeIntervalSince($0)) + " ago" }
+        lines.append(DiagLine(label: "Darwin ping round trip", value: rtt.map { $0 + " (" + (age ?? "") + ")" } ?? "no answer yet (session not running, or notifications blocked)",
+                              status: rtt == nil ? .warn : .ok))
+        lines.append(DiagLine(label: "Host app", value: AppOpener.hostBundleID(from: self) ?? "not readable (iOS 26.4+ hides it)"))
+        return lines
+    }
+
+    private func showDiagnostics() {
+        menuPanel.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        label.textColor = .white
+        diagnosticsLabel = label
+        menuPanel.addArrangedSubview(label)
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.distribution = .fillEqually
+        row.spacing = 6
+        let refresh = makeKey(title: "Refresh", color: Self.specialKeyColor, font: .systemFont(ofSize: 14))
+        refresh.addAction(UIAction { [weak self] _ in self?.refreshDiagnostics() }, for: .touchUpInside)
+        let copy = makeKey(title: "Copy", color: Self.specialKeyColor, font: .systemFont(ofSize: 14))
+        copy.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let text = Diagnostics.text(self.keyboardDiagnosticLines(), title: "keyboard")
+            UIPasteboard.general.string = text
+            self.flash(self.hasFullAccess ? "Diagnostics copied" : "Copy needs Full Access", seconds: 2)
+        }, for: .touchUpInside)
+        let close = makeKey(title: "Close", color: Self.specialKeyColor, font: .systemFont(ofSize: 14))
+        close.addAction(UIAction { [weak self] _ in self?.hideMenu() }, for: .touchUpInside)
+        for b in [refresh, copy, close] { b.heightAnchor.constraint(equalToConstant: 40).isActive = true; row.addArrangedSubview(b) }
+        menuPanel.addArrangedSubview(row)
+        menuPanel.isHidden = false
+        keysStack.isHidden = true
+        menuButton.configuration?.image = UIImage(systemName: "xmark")
+        refreshDiagnostics()
+    }
+
+    private func refreshDiagnostics() {
+        probe.query(timeout: 1.0) { [weak self] _, _ in
+            guard let self, let label = self.diagnosticsLabel, !self.menuPanel.isHidden else { return }
+            label.text = Diagnostics.text(self.keyboardDiagnosticLines(), title: "keyboard")
+            self.writeDiagnosticsReport()
+        }
+        diagnosticsLabel?.text = Diagnostics.text(keyboardDiagnosticLines(), title: "keyboard")
+    }
+
+    /// Lets the app's Diagnostics screen show what the keyboard sees (only travels if the App Group is shared).
+    private func writeDiagnosticsReport() {
+        let summary = "fullAccess=" + (hasFullAccess ? "on" : "off") + ", session=" + effectiveState.rawValue
+            + ", group=" + (SharedContainer.resolved.groupID ?? "none") + ", bundle=" + (Bundle.main.bundleIdentifier ?? "?")
+        SharedFiles.write("diag-keyboard.json", ["time": Date().timeIntervalSince1970, "summary": summary])
     }
 
     // MARK: - Menu (writing style and extras)
@@ -259,7 +377,7 @@ final class KeyboardViewController: UIInputViewController {
             if style == current { b.configuration?.baseForegroundColor = .black }
             b.accessibilityLabel = style.title + (style == current ? ", selected" : "")
             b.addAction(UIAction { [weak self] _ in
-                StyleStore.current = style
+                StyleStore.choose(style)
                 self?.hideMenu()
                 self?.flash("Style: \(style.title)", seconds: 2)
             }, for: .touchUpInside)
@@ -274,7 +392,7 @@ final class KeyboardViewController: UIInputViewController {
         let insert = makeKey(title: "Insert last", color: Self.specialKeyColor, font: .systemFont(ofSize: 14))
         insert.addAction(UIAction { [weak self] _ in self?.hideMenu(); self?.insertLast() }, for: .touchUpInside)
         extras.addArrangedSubview(insert)
-        if store.state == .ready {
+        if effectiveState == .ready {
             let end = makeKey(title: "End session", color: Self.specialKeyColor, font: .systemFont(ofSize: 14))
             end.addAction(UIAction { [weak self] _ in
                 DarwinNotifier.post(DarwinName.endSessionRequested)

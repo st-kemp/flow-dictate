@@ -137,7 +137,7 @@ struct ContentView: View {
             Label("Copied and ready to insert", systemImage: "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(Color.green)
-            Text("Go back by tapping the ◀︎ app name at the top-left of the status bar (or swipe right along the bottom edge). The Flow keyboard inserts the text automatically, or tap Insert last / paste.")
+            Text("Go back by tapping the ◀︎ app name at the top-left of the status bar (or swipe right along the bottom edge). The Flow keyboard inserts the text automatically, or tap Insert last (keyboard menu) or paste.")
                 .font(.callout)
             Button {
                 UIPasteboard.general.string = dictation.finalText
@@ -200,11 +200,22 @@ struct ContentView: View {
             }
             .accessibilityIdentifier("historyLink")
             NavigationLink {
+                SettingsView()
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .accessibilityIdentifier("settingsLink")
+            NavigationLink {
                 TestLabView()
             } label: {
                 Label("Developer · Test Lab", systemImage: "checklist")
             }
             .accessibilityIdentifier("testLabLink")
+            NavigationLink {
+                DiagnosticsView()
+            } label: {
+                Label("Developer · Diagnostics", systemImage: "stethoscope")
+            }
         }
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
