@@ -38,7 +38,7 @@ struct OnboardLLMEngine: CleanupEngine {
         guard !rules.isEmpty else {
             return EngineRun(engine: id, text: nil, status: "Nothing to clean.", seconds: 0, detail: detail)
         }
-        let gpu = await MainActor.run { UIApplication.shared.applicationState != .background }
+        let gpu = await MainActor.run { UIApplication.shared.applicationState == .active }
         detail["backend"] = gpu ? "metal" : "cpu"
 
         let chunks = PolishChunker.chunks(rules, target: 110, max: 150)
@@ -100,7 +100,10 @@ struct OnboardLLMEngine: CleanupEngine {
               Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID) == "onboard-llm",
               let url = ModelFiles.readyURL(for: LLMModel.selected) else { return }
         Task { @MainActor in
-            let gpu = UIApplication.shared.applicationState != .background
+            // When the keyboard opened the app, it returns to the host app within a couple of seconds: wait, then load
+            // for the state the app will dictate in (CPU in the background), so the first dictation doesn't reload.
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let gpu = UIApplication.shared.applicationState == .active
             Task.detached(priority: .utility) { _ = try? await LlamaRunner.shared.prepare(path: url.path, gpu: gpu) }
         }
     }
