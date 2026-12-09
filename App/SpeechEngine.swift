@@ -37,12 +37,18 @@ enum SpeechEngines {
 
     /// Engines the picker offers. Add new engines here and in make(id:).
     static var infos: [SpeechEngineInfo] {
-        [SpeechEngineInfo(id: "apple-speech", displayName: "Apple Speech (on-device)")]
+        var list = [SpeechEngineInfo(id: "apple-speech", displayName: "Apple Speech (on-device)")]
+        if WhisperSupport.isCompiledIn {
+            list.append(SpeechEngineInfo(id: WhisperVariant.small.engineID, displayName: "Whisper mode (small.en)"))
+            list.append(SpeechEngineInfo(id: WhisperVariant.base.engineID, displayName: "Whisper mode fast (base.en)"))
+        }
+        return list
     }
 
     static func make(id: String) -> SpeechEngine {
-        switch id {
-        default: return AppleSpeechEngine()
+        if WhisperSupport.isCompiledIn, let variant = WhisperVariant.forEngine(id) {
+            return WhisperSpeechEngine(variant: variant)
         }
+        return AppleSpeechEngine()
     }
 }

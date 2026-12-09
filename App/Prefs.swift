@@ -19,6 +19,11 @@ enum Prefs {
     static let vocabulary = "customVocabulary"
     static let cleanupEngine = "cleanupEngine"
     static let speechEngine = "speechEngine"
+    /// Onboard cleanup model (LLMModel raw value) and whether its download may use cellular data.
+    static let llmModel = "onboardModel"
+    static let allowCellularDownload = "allowCellularModelDownload"
+    /// Whisper tier (WhisperVariant raw value).
+    static let whisperVariant = "whisperVariant"
 
     static let defaultVocabulary = "Stephen Kemp\nFlow Dictate\nApple Intelligence\niPhone\nGitHub\nAustin"
     static let defaultSessionMinutes = 60

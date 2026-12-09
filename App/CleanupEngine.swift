@@ -9,6 +9,8 @@ struct EngineRun: Codable, Equatable {
     let text: String?
     let status: String
     let seconds: Double
+    /// Engine specifics for the Test Lab export (onboard-llm: model, backend, guard, tokens, timings, fallback).
+    var detail: [String: String]? = nil
 }
 
 struct CleanupRequest {
@@ -65,14 +67,24 @@ struct AppleFoundationModelEngine: CleanupEngine {
 enum CleanupEngines {
     static let rules = RulesEngine()
     static let appleFM = AppleFoundationModelEngine()
-    /// Register new engines here (for example an onboard open model).
-    static let all: [CleanupEngine] = [rules, appleFM]
-    static let defaultID = "apple-fm"
+    static let onboardLLM = OnboardLLMEngine()
+    /// Register new engines here.
+    static let all: [CleanupEngine] = [onboardLLM, appleFM, rules]
+    /// v4: the onboard model (falls back to the rules until it is downloaded).
+    static let defaultID = "onboard-llm"
 
     static func engine(id: String) -> CleanupEngine? { all.first { $0.id == id } }
 
-    /// The engine chosen in Settings (Apple Intelligence unless changed).
+    /// The engine chosen in Settings (the onboard model unless changed).
     static var selected: CleanupEngine {
-        engine(id: Prefs.string(Prefs.cleanupEngine, default: defaultID)) ?? appleFM
+        engine(id: Prefs.string(Prefs.cleanupEngine, default: defaultID)) ?? onboardLLM
+    }
+
+    /// v4 makes the onboard model the default once, even for people who had Apple Intelligence selected before.
+    static func migrateToV4() {
+        let key = "cleanupEngineMigratedV4"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(defaultID, forKey: Prefs.cleanupEngine)
+        UserDefaults.standard.set(true, forKey: key)
     }
 }

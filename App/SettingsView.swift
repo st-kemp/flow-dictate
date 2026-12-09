@@ -19,6 +19,9 @@ struct SettingsView: View {
                 Picker("Speech engine", selection: $speechEngine) {
                     ForEach(SpeechEngines.infos) { Text($0.displayName).tag($0.id) }
                 }
+                if let variant = WhisperVariant.forEngine(speechEngine) {
+                    WhisperModelSection(variant: variant)
+                }
                 Toggle("Apple auto-punctuation", isOn: $autoPunctuation)
                     .accessibilityIdentifier("autoPunctuationToggle")
                 Toggle("Boost quiet speech", isOn: $boostQuiet)
@@ -26,7 +29,8 @@ struct SettingsView: View {
             } header: {
                 Text("Speech recognition")
             } footer: {
-                Text("Auto-punctuation lets Apple's recognizer add commas and periods itself. Off, cleanup gets plain words and punctuates them (Apple often splits sentences in the wrong places). Boost quiet speech raises soft or whispered speech before it is recognized. Voice processing adds the system's noise suppression and automatic gain; it applies the next time a session starts.")
+                Text("Whisper mode records first and transcribes when you stop (Apple Speech still shows a live preview and is the fallback); the model downloads on first use. " +
+                     "Auto-punctuation lets Apple's recognizer add commas and periods itself. Off, cleanup gets plain words and punctuates them (Apple often splits sentences in the wrong places). Boost quiet speech raises soft or whispered speech before it is recognized. Voice processing adds the system's noise suppression and automatic gain; it applies the next time a session starts.")
             }
 
             Section {
@@ -40,7 +44,15 @@ struct SettingsView: View {
             } header: {
                 Text("Cleanup")
             } footer: {
-                Text(LLMPolisher.availabilityDescription)
+                Text("On-device model: " + (CleanupEngines.onboardLLM.isAvailable ? "ready." : CleanupEngines.onboardLLM.unavailableReason) + " Apple Intelligence: " + LLMPolisher.availabilityDescription + " Test Lab always runs every engine.")
+            }
+
+            Section {
+                OnboardModelSection()
+            } header: {
+                Text("Cleanup model")
+            } footer: {
+                Text("The on-device model (Qwen2.5 via llama.cpp) runs after the rules and is checked against them; anything it drops or invents is replaced by the rules output. It uses the GPU while Flow Dictate is open and the CPU in the background (slower). Downloads are verified with SHA-256 and can be paused and resumed.")
             }
 
             Section {

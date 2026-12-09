@@ -1,0 +1,118 @@
+import Foundation
+import FlowCleanup
+import UIKit
+
+/// Onboard open model (Qwen2.5 via llama.cpp), the default cleanup engine from v4.
+///
+/// Hybrid, exactly like the eval's "hybrid + guard" config: rules first (TextCleaner), then the model with prompt v4 fed
+/// the rules output, then OutputGuard (word retention / length / novel words against the rules output) and the
+/// correction-word validator; a chunk that fails, errors or times out keeps the rules output. PostPolish last.
+/// Until the model is downloaded and verified the engine reports itself unavailable and the pipeline uses the rules.
+struct OnboardLLMEngine: CleanupEngine {
+    let id = "onboard-llm"
+    var displayName: String { "On-device model (" + LLMModel.selected.title + ")" }
+
+    var isAvailable: Bool { LlamaRunner.isCompiledIn && ModelFiles.readyURL(for: LLMModel.selected) != nil }
+
+    var unavailableReason: String {
+        if !LlamaRunner.isCompiledIn { return "llama.cpp isn't in this build (Simulator)." }
+        return "Model not downloaded yet (Settings > Cleanup model)."
+    }
+
+    /// Per-chunk deadline: 8 s on Metal (the eval's limit), longer on the slower CPU backend.
+    static func timeout(words: Int, gpu: Bool) -> Double {
+        let base = gpu ? 8.0 : 15.0
+        return base + Double(words) * (gpu ? 0.03 : 0.08)
+    }
+
+    func clean(_ request: CleanupRequest) async -> EngineRun {
+        let start = Date()
+        let model = LLMModel.selected
+        var detail: [String: String] = ["model": model.rawValue, "prompt": LLMPromptV4.version]
+        guard LlamaRunner.isCompiledIn, let url = ModelFiles.readyURL(for: model) else {
+            detail["fallback"] = "unavailable"
+            return EngineRun(engine: id, text: nil, status: unavailableReason + " Rules used.",
+                             seconds: Date().timeIntervalSince(start), detail: detail)
+        }
+        let rules = TextPipeline.rules(request.raw, spokenPunctuation: request.spokenPunctuation, vocabulary: request.vocabulary)
+        guard !rules.isEmpty else {
+            return EngineRun(engine: id, text: nil, status: "Nothing to clean.", seconds: 0, detail: detail)
+        }
+        let gpu = await MainActor.run { UIApplication.shared.applicationState != .background }
+        detail["backend"] = gpu ? "metal" : "cpu"
+
+        let chunks = PolishChunker.chunks(rules, target: 110, max: 150)
+        var pieces: [String] = []
+        var reasons: [String] = []
+        var usedModel = 0
+        var tokensOut = 0, prefill = 0, generate = 0, load = 0
+        var cached = true
+        for chunk in chunks {
+            let words = PolishChunker.wordCount(chunk)
+            let deadline = Date().addingTimeInterval(Self.timeout(words: words, gpu: gpu))
+            do {
+                let out = try await LlamaRunner.shared.generate(transcript: chunk, path: url.path, gpu: gpu,
+                                                                inputWords: words, deadline: deadline)
+                tokensOut += out.outputTokens; prefill += out.prefillMs; generate += out.generateMs; load += out.loadMs
+                cached = cached && out.prefixWasCached
+                if out.timedOut { reasons.append("timeout"); pieces.append(chunk); continue }
+                let cleaned = OutputGuard.cleanOutput(out.text)
+                switch OutputGuard.check(raw: request.raw, output: cleaned, rules: chunk) {
+                case .rejected(let why):
+                    reasons.append(why); pieces.append(chunk)
+                case .ok:
+                    if let residue = PolishValidator.correctionResidue(in: cleaned, reference: chunk) {
+                        reasons.append("correction_residue:" + residue); pieces.append(chunk)
+                    } else {
+                        usedModel += 1; pieces.append(cleaned)
+                    }
+                }
+            } catch {
+                reasons.append("error:" + error.localizedDescription)
+                pieces.append(chunk)
+            }
+        }
+        detail["chunks"] = String(chunks.count)
+        detail["modelChunks"] = String(usedModel)
+        detail["guard"] = reasons.isEmpty ? "ok" : reasons.joined(separator: "; ")
+        detail["tokensOut"] = String(tokensOut)
+        detail["prefillMs"] = String(prefill)
+        detail["generateMs"] = String(generate)
+        detail["loadMs"] = String(load)
+        detail["prefixCached"] = cached ? "yes" : "no"
+        let seconds = Date().timeIntervalSince(start)
+        guard usedModel > 0 else {
+            detail["fallback"] = "rules"
+            return EngineRun(engine: id, text: nil, status: "Model output rejected (" + reasons.joined(separator: ", ") + "); rules used.",
+                             seconds: seconds, detail: detail)
+        }
+        let joined = pieces.joined(separator: "\n\n")
+        let text = PostPolish.finish(joined, paragraphs: true, fixQuestions: !TextPipeline.rawHasQuestion(request.raw))
+        let status = usedModel == chunks.count
+            ? "On-device model (" + (gpu ? "Metal" : "CPU") + ", " + String(format: "%.1f", seconds) + " s)."
+            : "On-device model for " + String(usedModel) + " of " + String(chunks.count) + " parts; rules for the rest (" + reasons.joined(separator: ", ") + ")."
+        return EngineRun(engine: id, text: text, status: status, seconds: seconds, detail: detail)
+    }
+
+    /// Loads the model and caches the prompt prefix ahead of the first dictation (called when a session starts).
+    static func warmUp() {
+        guard LlamaRunner.isCompiledIn, Prefs.bool(Prefs.aiPolish),
+              Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID) == "onboard-llm",
+              let url = ModelFiles.readyURL(for: LLMModel.selected) else { return }
+        Task { @MainActor in
+            let gpu = UIApplication.shared.applicationState != .background
+            Task.detached(priority: .utility) { _ = try? await LlamaRunner.shared.prepare(path: url.path, gpu: gpu) }
+        }
+    }
+
+    private static var memoryObserver: NSObjectProtocol?
+
+    /// Unload on memory warnings.
+    @MainActor static func installObservers() {
+        guard memoryObserver == nil else { return }
+        memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                                                object: nil, queue: .main) { _ in
+            Task { await LlamaRunner.shared.unload() }
+        }
+    }
+}

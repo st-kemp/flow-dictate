@@ -8,6 +8,9 @@ struct FlowDictateApp: App {
     init() {
         // Learn the host app from the keyboard's state as soon as the keyboard opens us (see HostAppObserver).
         HostAppObserver.shared.start()
+        // v4: the onboard model becomes the default cleanup engine (rules until it is downloaded).
+        CleanupEngines.migrateToV4()
+        OnboardLLMEngine.installObservers()
     }
 
     var body: some Scene {

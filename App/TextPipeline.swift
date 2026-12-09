@@ -29,15 +29,30 @@ enum TextPipeline {
     static func process(_ raw: String, aiPolish: Bool, spokenPunctuation: Bool,
                         style: WritingStyle = StyleStore.current,
                         vocabulary: [String] = Prefs.vocabularyWords,
-                        preferred: CleanupEngine = CleanupEngines.selected) async -> Output {
+                        preferred: CleanupEngine = CleanupEngines.selected,
+                        runAllEngines: Bool = false) async -> Output {
         let request = CleanupRequest(raw: raw, spokenPunctuation: spokenPunctuation, style: style, vocabulary: vocabulary)
         let rulesRun = await CleanupEngines.rules.clean(request)
         let ruleBased = rulesRun.text ?? ""
+        // Test Lab: every model engine runs (one after the other, so they don't compete for memory) and is exported;
+        // the selected one still decides the text shown.
+        if runAllEngines, !ruleBased.isEmpty {
+            var runs = [rulesRun]
+            for engine in CleanupEngines.all where engine.id != CleanupEngines.rules.id {
+                runs.append(await engine.clean(request))
+            }
+            let chosen = aiPolish ? runs.first { $0.engine == preferred.id && !($0.text ?? "").isEmpty } : nil
+            if let chosen, let text = chosen.text {
+                return Output(text: text, engine: chosen.engine, runs: runs, rulesText: ruleBased, aiStatus: chosen.status)
+            }
+            let status = aiPolish ? (runs.first { $0.engine == preferred.id }?.status ?? "Rules only.") : "AI cleanup is off."
+            return Output(text: ruleBased, engine: rulesRun.engine, runs: runs, rulesText: ruleBased, aiStatus: status)
+        }
         guard aiPolish, !ruleBased.isEmpty, preferred.id != CleanupEngines.rules.id else {
             return Output(text: ruleBased, engine: rulesRun.engine, runs: [rulesRun], rulesText: ruleBased,
                           aiStatus: aiPolish ? (ruleBased.isEmpty ? "Nothing to clean." : "Rules only.") : "AI cleanup is off.")
         }
-        // The model gets the raw transcript, so rule mistakes can't compound.
+        // Apple FM gets the raw transcript; the onboard model gets the rules output (the eval's hybrid order).
         let run = await preferred.clean(request)
         guard let polished = run.text, !polished.isEmpty else {
             return Output(text: ruleBased, engine: rulesRun.engine, runs: [rulesRun, run], rulesText: ruleBased,

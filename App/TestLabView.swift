@@ -45,10 +45,12 @@ struct TestLabResult: Codable, Identifiable {
     var settings: [String: String]?
     /// Saved audio of this recording (file name inside the test-lab-audio folder), when "Save audio" was on.
     var audioFile: String?
+    /// The prompt's bench id ("bench-v2:N" maps to a golden-set case for the box eval: tools/testlab_to_eval.py).
+    var benchId: String?
 }
 
 struct TestLabExport: Codable {
-    var schemaVersion = 3
+    var schemaVersion = 4
     var exportedAt: Date
     var app: [String: String]
     var device: [String: String]
@@ -66,6 +68,10 @@ enum BuildInfo {
             "commit": (info["FDGitCommit"] as? String).flatMap { $0.isEmpty || $0.contains("$(") ? nil : $0 } ?? "local",
             "aiAvailable": LLMPolisher.isAvailable ? "yes" : "no",
             "aiAvailability": LLMPolisher.availabilityDescription,
+            "onboardModel": LLMModel.selected.rawValue,
+            "onboardModelReady": ModelFiles.readyURL(for: LLMModel.selected) != nil ? "yes" : "no",
+            "llamaCompiled": LlamaRunner.isCompiledIn ? "yes" : "no",
+            "whisperCompiled": WhisperSupport.isCompiledIn ? "yes" : "no",
         ]
     }
 
@@ -148,7 +154,7 @@ final class TestLabStore: ObservableObject {
             usedAI: d.usedAIPolish, engine: d.lastEngine, engineOutputs: d.lastEngineRuns, aiStatus: d.lastAIStatus, aiCleanupEnabled: Prefs.bool(Prefs.aiPolish),
             spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation), style: d.lastStyle.rawValue,
             speechSeconds: d.lastSpeechSeconds, cleanupSeconds: d.lastCleanupSeconds, grade: nil, note: "",
-            settings: d.lastSettings.mapValues { "\($0)" }, audioFile: d.lastAudioFile
+            settings: d.lastSettings.mapValues { "\($0)" }, audioFile: d.lastAudioFile, benchId: prompt.benchId
         ))
     }
 

@@ -9,6 +9,8 @@ struct ContentView: View {
     @State private var tryText = ""
     @State private var style = StyleStore.current
     @State private var showRaw = false
+    @AppStorage("onboardedV4") private var onboardedV4 = false
+    @State private var showOnboarding = false
 
     var body: some View {
         NavigationStack {
@@ -35,6 +37,18 @@ struct ContentView: View {
             .navigationTitle("Flow Dictate")
         }
         .onChange(of: dictation.finalText) { _, _ in copied = false }
+        .onAppear {
+            #if !targetEnvironment(simulator)
+            // Once, on the first launch of v4: offer the onboard model download (not in the Simulator, which has no
+            // llama.cpp, and not during the self test).
+            if !onboardedV4, !SelfTestRunner.isRequested, ModelFiles.readyURL(for: LLMModel.selected) == nil, !dictation.showHandoff {
+                showOnboarding = true
+            }
+            #endif
+        }
+        .sheet(isPresented: $showOnboarding, onDismiss: { onboardedV4 = true }) {
+            OnboardingV4Sheet()
+        }
     }
 
     private var displayText: String {

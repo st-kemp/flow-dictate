@@ -12,8 +12,8 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "3.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "4.0"
+    CURRENT_PROJECT_VERSION: "4"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
     GENERATE_INFOPLIST_FILE: NO
@@ -22,6 +22,14 @@ settings:
 packages:
   FlowCleanup:
     path: Packages/FlowCleanup
+  # >>> device-only (llama.cpp XCFramework has no Simulator slice; tools/strip_device_only.py drops this for Simulator CI)
+  LlamaSwift:
+    url: https://github.com/mattt/llama.swift
+    exactVersion: 3.1.1
+  # <<< device-only
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit
+    exactVersion: 1.1.1
 targets:
   FlowDictate:
     type: application
@@ -32,6 +40,13 @@ targets:
     dependencies:
       - target: FlowKeyboard
       - package: FlowCleanup
+      # Main app only: the keyboard extension never links the models (memory limit).
+      # >>> device-only
+      - package: LlamaSwift
+        product: LlamaSwift
+      # <<< device-only
+      - package: WhisperKit
+        product: WhisperKit
     settings:
       base:
         PRODUCT_NAME: FlowDictate

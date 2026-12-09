@@ -34,6 +34,12 @@ final class DictationController: ObservableObject {
     @Published private(set) var lastCleanupSeconds: Double = 0
     @Published private(set) var lastEngine = "rules"
     @Published private(set) var lastEngineRuns: [EngineRun] = []
+    /// llama.cpp runner state for Diagnostics (refreshed after each dictation and by refreshLlamaStatus()).
+    @Published private(set) var llamaStatus: (loaded: String, lastRun: String) = ("not loaded", "none yet")
+
+    func refreshLlamaStatus() {
+        Task { llamaStatus = await LlamaRunner.shared.status() }
+    }
     /// Name of the saved audio file of the last recording (Test Lab, when enabled), relative to Documents.
     @Published private(set) var lastAudioFile: String?
     /// The settings that applied to the last recording (included in Test Lab exports).
@@ -169,6 +175,7 @@ final class DictationController: ObservableObject {
         phase = .ready
         extendSession()
         startHeartbeat()
+        OnboardLLMEngine.warmUp()
         return true
     }
 
@@ -209,6 +216,8 @@ final class DictationController: ObservableObject {
             "contextualStrings": config.contextualStrings.count,
             "sessionMinutes": Prefs.sessionLength,
             "cleanupEngine": Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID),
+            "onboardModel": LLMModel.selected.rawValue,
+            "onboardModelReady": ModelFiles.readyURL(for: LLMModel.selected) != nil,
         ]
         recordingStartedAt = Date()
         phase = .listening
@@ -246,10 +255,12 @@ final class DictationController: ObservableObject {
             raw,
             aiPolish: Prefs.bool(Prefs.aiPolish),
             spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation),
-            style: style
+            style: style,
+            runAllEngines: !deliversResults
         )
         lastEngine = result.engine
         lastEngineRuns = result.runs
+        refreshLlamaStatus()
         lastCleanupSeconds = Date().timeIntervalSince(cleanupStart)
         finalText = result.text
         usedAIPolish = result.usedAI
@@ -276,6 +287,8 @@ final class DictationController: ObservableObject {
         phase = .idle
         sessionEndsAt = nil
         teardownAudio()
+        // Free the model's memory (about 1.2 GB) with the session; it reloads on the next one.
+        Task { await LlamaRunner.shared.unload() }
     }
 
     // MARK: - Return to the host app
@@ -340,6 +353,14 @@ final class DictationController: ObservableObject {
         lines.append(DiagLine(label: "Remote-keyboard observer", value: HostAppObserver.shared.isAvailable ? "attached" : "not available",
                               status: HostAppObserver.shared.isAvailable ? .ok : .warn))
         lines.append(DiagLine(label: "Last host app seen", value: HostAppObserver.shared.lastBundle ?? "none"))
+        let model = LLMModel.selected
+        let modelReady = ModelFiles.readyURL(for: model) != nil
+        lines.append(DiagLine(label: "Cleanup engine", value: Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID)))
+        lines.append(DiagLine(label: "Onboard model", value: model.rawValue + (modelReady ? " (verified)" : " (not downloaded)") + (LlamaRunner.isCompiledIn ? "" : ", llama.cpp not in this build"),
+                              status: modelReady && LlamaRunner.isCompiledIn ? .ok : .warn))
+        lines.append(DiagLine(label: "Model runtime", value: llamaStatus.loaded))
+        lines.append(DiagLine(label: "Last model run", value: llamaStatus.lastRun))
+        lines.append(DiagLine(label: "Speech engine", value: Prefs.string(Prefs.speechEngine, default: SpeechEngines.defaultID) + " / Whisper " + WhisperStore.shared.summary))
         if let kb = SharedFiles.read("diag-keyboard.json") {
             let t = kb["time"] as? Double ?? 0
             lines.append(DiagLine(label: "Keyboard report", value: (kb["summary"] as? String ?? "?") + " (" + Diagnostics.format(Date().timeIntervalSince1970 - t) + " ago)"))
