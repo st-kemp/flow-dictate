@@ -177,7 +177,7 @@ enum Formatter {
         if Punct.soft.contains(last) {
             out.removeLast()
             if out.last.map({ $0.isLetter || $0.isNumber }) != true { return out }
-        } else if !(last.isLetter || last.isNumber) {
+        } else if !(last.isLetter || last.isNumber || last == "%") {
             return out
         }
         let lines = out.split(separator: "\n", omittingEmptySubsequences: false)

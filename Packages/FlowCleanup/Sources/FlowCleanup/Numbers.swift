@@ -211,8 +211,18 @@ enum Numbers {
         return (o.length + 1, merged(t, i + 1, o.length, suffixed(o.value)))
     }
 
-    /// Round quantities: "two hundred copies" -> "200 copies", "one thousand two hundred" -> "1,200".
+    static let units2: Set<String> = ["feet", "foot", "ft", "inches", "inch", "meters", "metres", "centimeters", "cm", "yards", "miles", "kilometers", "km"]
+
+    /// Round quantities: "two hundred copies" -> "200 copies", "one thousand two hundred" -> "1,200";
+    /// dimensions: "twelve by fourteen feet" -> "12 by 14 feet".
     static func quantity(_ t: [Token], _ i: Int) -> (Int, Token)? {
+        if let a = number(t, i), a.spoken, !t[i + a.length - 1].endsSentence, i + a.length < t.count, t[i + a.length].key == "by",
+           let b = number(t, i + a.length + 1), b.spoken {
+            let end = i + a.length + 1 + b.length
+            if end < t.count, units2.contains(t[end].key), !t[end - 1].endsSentence {
+                return (end - i, merged(t, i, end - i, grouped(a.value) + " by " + grouped(b.value)))
+            }
+        }
         guard let num = number(t, i), num.spoken, num.magnitude else { return nil }
         return (num.length, merged(t, i, num.length, grouped(num.value)))
     }
