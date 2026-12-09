@@ -42,10 +42,23 @@ final class SelfTestRunner: ObservableObject {
                 let started = Date()
                 do {
                     guard let recognizer, recognizer.isAvailable else { throw SelfTestError.recognizerUnavailable }
-                    let raw = try await Self.transcribe(file, recognizer: recognizer, punctuation: punctuation)
+                    // On-device first (what the app prefers), then Apple's server recognizer.
+                    var transcript: String?
+                    var mode = ""
+                    var errors: [String] = []
+                    for onDevice in (recognizer.supportsOnDeviceRecognition ? [true, false] : [false]) {
+                        do {
+                            transcript = try await Self.transcribe(file, recognizer: recognizer, punctuation: punctuation, onDevice: onDevice)
+                            mode = onDevice ? "on-device" : "server"
+                            break
+                        } catch {
+                            errors.append((onDevice ? "on-device: " : "server: ") + String(describing: error))
+                        }
+                    }
+                    guard let raw = transcript else { throw NSError(domain: "SelfTest", code: 1, userInfo: [NSLocalizedDescriptionKey: errors.joined(separator: " | ")]) }
                     let output = await TextPipeline.process(raw, aiPolish: true, spokenPunctuation: true)
-                    entry[tag] = ["raw": raw, "cleaned": output.text, "usedAI": output.usedAI,
-                                  "seconds": Date().timeIntervalSince(started)] as [String: Any]
+                    entry[tag] = ["raw": raw, "cleaned": output.text, "usedAI": output.usedAI, "mode": mode,
+                                  "failedAttempts": errors, "seconds": Date().timeIntervalSince(started)] as [String: Any]
                 } catch {
                     entry[tag] = ["error": String(describing: error)]
                 }
@@ -71,14 +84,12 @@ final class SelfTestRunner: ObservableObject {
         status = "SELFTEST DONE (" + String(files.count) + " clips, auth " + String(auth.rawValue) + ")"
     }
 
-    nonisolated private static func transcribe(_ url: URL, recognizer: SFSpeechRecognizer, punctuation: Bool) async throws -> String {
+    nonisolated private static func transcribe(_ url: URL, recognizer: SFSpeechRecognizer, punctuation: Bool, onDevice: Bool) async throws -> String {
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
         request.addsPunctuation = punctuation
         request.taskHint = .dictation
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
+        request.requiresOnDeviceRecognition = onDevice
         let once = Once()
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             let task = recognizer.recognitionTask(with: request) { result, error in

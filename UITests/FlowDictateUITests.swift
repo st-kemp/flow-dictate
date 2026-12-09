@@ -77,7 +77,7 @@ final class FlowDictateUITests: XCTestCase {
         if tap(settings, "Flow") {
             let toggle = settings.switches.firstMatch
             if toggle.waitForExistence(timeout: 3) {
-                toggle.tap()
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
                 let allow = settings.alerts.buttons["Allow"]
                 if allow.waitForExistence(timeout: 3) { allow.tap(); fullAccess = true }
                 sleep(1)
@@ -113,6 +113,19 @@ final class FlowDictateUITests: XCTestCase {
             insert.tap()
             sleep(1)
             snap("33-after-insert-last")
+        }
+
+        // 4. Keyboard Dictate button: should open flowdictate://dictate (responder-chain openURL)
+        //    and start a dictation session in the app.
+        let dictateButtons = app.buttons.matching(identifier: "Dictate").allElementsBoundByIndex.filter { $0.isHittable }
+        if let keyboardDictate = dictateButtons.max(by: { $0.frame.minY < $1.frame.minY }), flowVisible {
+            keyboardDictate.tap()
+            for _ in 0..<3 { if acceptSystemAlert(timeout: 2) { sleep(1) } }
+            sleep(3)
+            snap("34-after-keyboard-dictate")
+            let started = app.buttons["Stop"].exists || app.buttons["Stop & insert"].exists
+            note("Keyboard Dictate opened the app and started listening: (started)")
+            if app.buttons["Stop"].exists { app.buttons["Stop"].tap(); sleep(3) }
         }
     }
 
@@ -158,8 +171,6 @@ final class FlowDictateUITests: XCTestCase {
             let button = alert.buttons[label]
             if button.exists { button.tap(); return true }
         }
-        let count = alert.buttons.count
-        if count > 0 { alert.buttons.element(boundBy: count - 1).tap(); return true }
         return false
     }
 

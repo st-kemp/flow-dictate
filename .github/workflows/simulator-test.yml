@@ -92,9 +92,6 @@ jobs:
           sleep 6
           xcrun simctl io "$UDID" screenshot "$OUT/screens/01-main-simctl.png"
           xcrun simctl privacy "$UDID" grant microphone "$BUNDLE" || true
-          xcrun simctl openurl "$UDID" "flowdictate://dictate"
-          sleep 6
-          xcrun simctl io "$UDID" screenshot "$OUT/screens/02-openurl-dictate-simctl.png"
           xcrun simctl terminate "$UDID" "$BUNDLE" || true
           C=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
           mkdir -p "$C/Documents/selftest"
