@@ -129,6 +129,23 @@ final class FlowDictateUITests: XCTestCase {
         note("Full Access ON (\(fullAccess)): Flow keyboard visible: \(shownOn)")
     }
 
+    /// Keyboard hand-off: the app stores a finished result (App Group file + clipboard marker + signal, via the
+    /// FD_HANDOFF_TEST hook) while the Flow keyboard is showing in the "try the keyboard" field; the keyboard should
+    /// insert it. Informational: notes what happened and screenshots it (the simulator may not share the App Group).
+    func test4_KeyboardHandoff() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FD_HANDOFF_TEST"] = "Handoff test text from Flow Dictate."
+        let shown = showFlowKeyboard(app, tag: "handoff")
+        note("Flow keyboard visible: \(shown)")
+        guard shown else { return }
+        sleep(12)
+        snap("50-handoff-after-wait")
+        let field = app.descendants(matching: .any)["tryField"]
+        let value = (field.value as? String) ?? ""
+        let inserted = value.contains("Handoff test text")
+        note("Hand-off result inserted into the field: \(inserted); field value: \(value)")
+    }
+
     private func openKeyboardSettings(_ settings: XCUIApplication) -> String {
         settings.terminate()
         settings.launch()

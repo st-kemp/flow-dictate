@@ -113,7 +113,7 @@ actor LlamaRunner {
         return ms
     }
 
-    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, timeout: Double) throws -> Output {
+    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, timeout: Double, grammar: String? = nil) throws -> Output {
         let wasCached = loadedPath == path && loadedGPU == gpu && ctx != nil && prefixCount > 0
         let loadMs = try prepare(path: path, gpu: gpu)
         // The clock starts here, after any wait for the actor (a warm-up load in progress) and the load itself: v4 started
@@ -124,6 +124,22 @@ actor LlamaRunner {
         let memory = llama_get_memory(ctx)
         _ = llama_memory_seq_rm(memory, 0, llama_pos(prefixCount), -1)
         llama_sampler_reset(sampler)
+        // Allowed-words grammar for this dictation: the model can only emit words from the transcript / rules output, so it
+        // cannot invent words. It goes in front of the greedy sampler and is dropped again after this generation.
+        var grammarOn = false
+        if let grammar, llama_sampler_chain_n(sampler) == 1 {
+            let g = grammar.withCString { gs in "root".withCString { rs in llama_sampler_init_grammar(vocab, gs, rs) } }
+            if let g, let greedy = llama_sampler_chain_remove(sampler, 0) {
+                llama_sampler_chain_add(sampler, g)
+                llama_sampler_chain_add(sampler, greedy)
+                grammarOn = true
+            } else if let g {
+                llama_sampler_free(g)
+            }
+        }
+        defer {
+            if grammarOn, llama_sampler_chain_n(sampler) == 2, let g = llama_sampler_chain_remove(sampler, 0) { llama_sampler_free(g) }
+        }
 
         let prefillStart = Date()
         var turn = try tokenize(LLMPromptV5.chatMLSuffix(transcript: transcript), addSpecial: false)
@@ -214,7 +230,7 @@ actor LlamaRunner {
     }
     #else
     func prepare(path: String, gpu: Bool) throws -> Int { throw RunnerError.notCompiled }
-    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, timeout: Double) throws -> Output {
+    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, timeout: Double, grammar: String? = nil) throws -> Output {
         throw RunnerError.notCompiled
     }
     func unload() {}

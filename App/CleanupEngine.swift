@@ -84,6 +84,9 @@ enum CleanupEngines {
     static func migrateToV4() {
         let key = "cleanupEngineMigratedV4"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
+        // Only switch to the onboard model once it is downloaded: otherwise cleanup would silently become rules-only.
+        // Until then the old choice stays and the switch is retried on a later launch.
+        guard ModelFiles.readyURL(for: LLMModel.selected) != nil else { return }
         UserDefaults.standard.set(defaultID, forKey: Prefs.cleanupEngine)
         UserDefaults.standard.set(true, forKey: key)
     }

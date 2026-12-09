@@ -11,6 +11,7 @@ struct FlowDictateApp: App {
         // v4: the onboard model becomes the default cleanup engine (rules until it is downloaded).
         CleanupEngines.migrateToV4()
         OnboardLLMEngine.installObservers()
+        HandoffSelfTest.seedIfRequested()
     }
 
     var body: some Scene {
@@ -58,5 +59,19 @@ struct RecordingStartedView: View {
             .padding(32)
         }
         .accessibilityIdentifier("recordingStarted")
+    }
+}
+
+/// CI only: when launched with FD_HANDOFF_TEST=<text>, stores <text> as a finished dictation result the way a real
+/// dictation does (App Group result file, clipboard marker, "finished" signal), so the Simulator UI test can check
+/// that the Flow keyboard inserts it into a text field. Never runs in normal use.
+enum HandoffSelfTest {
+    static func seedIfRequested() {
+        guard let text = ProcessInfo.processInfo.environment["FD_HANDOFF_TEST"], !text.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            let id = HandoffStore().save(text)
+            PasteboardHandoff.write(text: text, id: id)
+            DarwinNotifier.post(DarwinName.dictationFinished)
+        }
     }
 }

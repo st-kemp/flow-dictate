@@ -61,8 +61,10 @@ struct OnboardLLMEngine: CleanupEngine {
             }
             let timeout = min(Self.timeout(words: words, gpu: gpu), left)
             do {
+                // Grammar over the raw transcript and this chunk's rules text (AllowedWordsGrammar).
+                let grammar = AllowedWordsGrammar.build(transcript: request.raw, rules: chunk)
                 let out = try await LlamaRunner.shared.generate(transcript: chunk, path: url.path, gpu: gpu,
-                                                                inputWords: words, timeout: timeout)
+                                                                inputWords: words, timeout: timeout, grammar: grammar)
                 tokensOut += out.outputTokens; prefill += out.prefillMs; generate += out.generateMs; load += out.loadMs
                 cached = cached && out.prefixWasCached
                 if out.timedOut { reasons.append("timeout"); pieces.append(chunk); continue }
