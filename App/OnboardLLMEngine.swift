@@ -96,7 +96,7 @@ struct OnboardLLMEngine: CleanupEngine {
             return EngineRun(engine: id, text: nil, status: "Model output rejected (" + reasons.joined(separator: ", ") + "); rules used.",
                              seconds: seconds, detail: detail)
         }
-        let joined = pieces.joined(separator: "\n\n")
+        let joined = ChunkJoin.join(pieces)
         let text = PostPolish.finish(joined, paragraphs: true, fixQuestions: !TextPipeline.rawHasQuestion(request.raw))
         let status = usedModel == chunks.count
             ? "On-device model (" + (gpu ? "Metal" : "CPU") + ", " + String(format: "%.1f", seconds) + " s)."

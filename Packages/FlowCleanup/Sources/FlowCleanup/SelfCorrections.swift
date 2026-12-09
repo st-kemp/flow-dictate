@@ -40,6 +40,8 @@ enum SelfCorrections {
         Marker(words: ["no", "wait", "i", "mean"], strength: .strong),
         Marker(words: ["no", "wait"], strength: .strong),
         Marker(words: ["no", "weight"], strength: .strong),
+        // Mishearing of "no wait" (Test Lab v4 corr-005, golden g121 "set the alarm for six no way seven").
+        Marker(words: ["no", "way"], strength: .strong),
         Marker(words: ["no", "sorry"], strength: .medium),
         Marker(words: ["actually", "make", "that"], strength: .actuallyMakeThat),
         Marker(words: ["wait", "no"], strength: .medium),

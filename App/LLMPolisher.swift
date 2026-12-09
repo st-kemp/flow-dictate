@@ -82,7 +82,7 @@ enum LLMPolisher {
             guard aiParts > 0 else {
                 return Result(text: nil, status: (problems.first ?? "Model failed") + ", used rules.")
             }
-            let text = outputs.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let text = ChunkJoin.join(outputs.filter { !$0.isEmpty })
             if chunks.count == 1 {
                 return Result(text: text, status: "Apple Intelligence (\(style.title)): \(notes.first ?? "ok").")
             }
