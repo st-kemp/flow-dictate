@@ -203,7 +203,213 @@ See `docs/app-groups-sideloading.md`.
 | 089b3e2 | | CI on macos-26; **allowed-words grammar wired** into the sampler; v4 migration waits for the model download; CI-only hand-off seed + Simulator UI test |
 | 6315e6f | | Rules: "maybe we could try X or actually no let's do Y" drops the earlier suggestion (Test Lab long-003 / g057) |
 | 63ecbb9 | | "Use basic cleanup now" button |
-| **eebc096** | **main HEAD** | README update (pushed) |
+| eebc096 | | README update |
+| d05cb7d | | CI runners switched to macos-15-intel |
+| **b35bcc2** | | WIP AI edit freedom library (Strict/Balanced/Loose guard, SoundAlike, word diff). Library only, not wired into app/Settings. Default Strict. Package tests 80/80 pass |
+
+**Update from the app worker, 9:17 AM CST Dec 9:**
+- The three EditFreedom files are now committed on main (b35bcc2). They compile and the 80 package tests pass. Not wired into OnboardLLMEngine, Settings or History yet, and Strict vs Balanced has not been scored.
+- **No v4.1 IPA exists yet.** Every Build IPA / Simulator run since 7:20 AM CST was cancelled by GitHub ("job was not acquired by Runner of type hosted") after about 15 min queued, on macos-15 and macos-26. The workflows now use macos-15-intel (d05cb7d); both runs for d05cb7d were **in progress** at 9:17 AM CST: Build IPA 48333960273, Simulator test 48333959843.
+- Done since v4.0 (pushed): keyboard hand-off fix (8407465), prompt v5 / guard v3 / rules-v5 (027cd93), cold-start deadline fix (335e330), review fixes (bedbb9b), chunk join + "no way" marker (ecb5055), grammar wired into sampler + migration waits for download + CI hand-off seed/UI test (089b3e2), "or actually no let's" correction (6315e6f), "Use basic cleanup now" (63ecbb9).
+- Not done: v4.1 IPA download, AI edit freedom wiring/scoring, 0.5B-for-keyboard decision (recommendation: keep 1.5B; no device CPU timing exists, all Test Lab v4 runs were Metal), custom fine-tune (not wired; decision left to the parent).
+- Test Lab v4 graded: /workspace/dictation-app-artifacts/testlab-v4/graded.md.
+
+**v4.2 "everything" build**, for Stephen's test tonight. Target: ready by about 6 PM CST.
+  2. The **custom 1.5B LoRA fine-tune**. It has been trained and exported to GGUF, and its held-out eval was running at 400/487 cases when this was written.
+- **Hard rules:**
+  - Don't push outside st-kemp/flow-dictate.
+  - No new accounts, no money, no contacting anyone without Stephen's explicit OK.
+  - Never mention "Wispr" publicly.
+  - Only one model job at a time on the box, which has 15 GB of RAM.
+
+---
+
+## 1. Overview & constraints
+
+| Item | Detail |
+|---|---|
+| Owner | Stephen Kemp, Austin TX, **America/Chicago (CST, UTC-6)** |
+| Phone | iPhone 17 Pro Max, iOS 26, Apple Intelligence available |
+| Hardware/dev | **No Mac.** Windows laptop, USB to iPhone |
+| Budget | **$0** |
+| Install | **Sideloadly** on Windows with a **free Apple ID**. Apps expire after **7 days** and must be re-signed (settings are kept) |
+| Build | **GitHub Actions** macOS runners → unsigned/ad-hoc IPA artifact. Repo **https://github.com/st-kemp/flow-dictate** (branch `main`). The `gh` CLI on the box is logged in as st-kemp |
+| Privacy | Everything is on-device. No server |
+| Branding | Pitch it as a generic smart dictation app. **Never mention "Wispr"/Wispr Flow publicly.** The UI mimics that style (dark QWERTY, hamburger styles menu, white record circle) under our own name |
+
+**Stephen's priorities, in order:**
+1. **Accuracy over speed.** "Slow and accurate" beats "fast and inaccurate".
+2. **Spoken self-corrections must be applied.** Example: "I'm thinking we could go for dinner this Tuesday actually maybe Wednesday ... Italian place actually ... German restaurant instead" should come out as "I'm thinking we could go for dinner Wednesday. How does 8:30 PM sound at the German restaurant? Does that work for you?".
+3. **Text auto-inserts into the selected field** in the host app, without switching apps.
+4. **A History log.**
+
+**What Stephen wants:** the app feels slow (not a dealbreaker), and quiet or whispered speech should be captured better. He also asked whether the "no invented words" lock is too strict. He wants the AI to be able to fix likely mishearings within reason. That's the **"AI edit freedom"** setting: Strict / **Balanced (default)** / Loose.
+
+**Usage warning:** Stephen is running out of Grok Bot usage. Keep tool calls lean, and batch reads.
+
+---
+
+## 2. Architecture
+
+```
+Any host app  ──►  Flow keyboard extension (UIKit)   ──Dictate──►  Flow Dictate app (SwiftUI)
+                       ▲                                                │ AVAudioEngine mic tap
+                       │  result text                                   ▼
+                       └──── App Group / per-result files / Darwin / poll / pasteboard ◄── Speech → cleanup pipeline
+```
+
+**Keyboard ↔ app.** iOS keyboards can't use the microphone. So the first Dictate opens `flowdictate://dictate`, and the app starts a **background audio session** (`UIBackgroundModes: audio`). After that, later Dictate taps record in place. Stephen confirmed on Dec 9 that recording in place works and no longer bounces to the app.
+
+**Result hand-off.** Free-account signing may not provision the App Group `group.<BUNDLE_ID_BASE>`. To survive that, there are several layers:
+- runtime App Group discovery
+- Darwin ping/pong notifications
+- a heartbeat
+- **per-result files `result-<id>.json`** in the shared container (added in 8407465, because the 2 s heartbeat's read-modify-write could overwrite `app.json`)
+- **keyboard polling every 0.5 s**
+- insert verification through `documentContextBeforeInput`
+- a visible **Insert** button and a menu item **"Insert last result"**
+- the pasteboard fallback, which needs keyboard Full Access
+
+See `docs/app-groups-sideloading.md`.
+
+**Auto-return to the host app.** This uses private APIs (`_hostBundleID`, LSApplicationWorkspace, URL-scheme table), all runtime-guarded. **It's unverified.** See `docs/engines-and-return.md`.
+
+**Speech engines** (`App/SpeechEngine.swift`):
+- **Apple Speech**, on-device (`SFSpeechRecognizer`). `addsPunctuation` defaults to **off**.
+  - `TranscriptAccumulator` handles iOS 18+ segment resets and cumulative replays.
+  - A software **gain normalizer** boosts quiet speech.
+  - Optional voice processing.
+  - `contextualStrings` for custom vocabulary.
+- **Whisper mode**, WhisperKit small.en (about 217 MB) or base.en, downloaded on first use. It falls back to Apple Speech if the wait cap is hit: 3 s while downloading, 20 s otherwise.
+
+**Cleanup pipeline**, in order:
+1. **FlowCleanup rules**, Swift package `Packages/FlowCleanup` ("rules-v5").
+2. **Onboard LLM (default):** Qwen2.5-1.5B-Instruct **Q4_K_M** via llama.cpp (`mattt/llama.swift` **3.1.1**).
+   - Downloaded in the app from Hugging Face: `Qwen/Qwen2.5-1.5B-Instruct-GGUF`, about **1.12 GB**, sha256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`.
+   - A **0.5B** option exists: sha256 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`.
+   - Alternatives: **Apple Foundation Models** (iOS 26 + Apple Intelligence) or **rules only**.
+3. **Guard v3** (`OutputGuard.checkV3`): rejects model output that's empty, reads like a chat reply, adds or drops too many words, leaves correction residue, rewords question openers, or loses question marks. If it's rejected, the rules text is used.
+4. **PostPolish.**
+
+**Backend policy** (`LLMBackendPolicy`):
+- **Keyboard sessions are CPU-only.** Background apps can't use Metal, and that's the main cause of the slowness and timeout risk.
+- In-app sessions use Metal in the foreground.
+- v4.1 keeps the backend "sticky" per session and keeps the model warm.
+- The deadline starts **after** the warm-up load (335e330).
+- There's an **overall cleanup budget**: 30 s on Metal, 45 s on CPU (bedbb9b).
+- "Use basic cleanup now" stops generation at the next token (63ecbb9).
+- When the app falls back to rules, a **visible fallback note** appears in the app header and on the keyboard.
+
+**Allowed-words grammar.** `AllowedWordsGrammar.swift` builds a per-dictation GBNF. It was wired into the llama.cpp sampler in 089b3e2. It doesn't change the pass rate, but it makes invented words impossible.
+
+---
+
+## 3. Repo map (key files)
+
+**App repo `/workspace/dictation-app`:**
+
+| Path | What |
+|---|---|
+| `App/DictationController.swift` | Audio session, engine, recognition segments, background |
+| `App/TextPipeline.swift` | rules → LLM → guard → polish orchestration |
+| `App/OnboardLLMEngine.swift`, `App/LlamaRunner.swift` | Qwen via llama.cpp, timeouts, backend |
+| `App/ModelStore.swift` | Model download, sha256 verify, import (URLs and checksums) |
+| `App/LLMPolisher.swift` | Apple Foundation Models |
+| `App/AppleSpeechEngine.swift`, `App/WhisperSpeechEngine.swift`, `App/SpeechEngine.swift` | Speech engines |
+| `App/TestLabView.swift`, `App/TestLabScripts.json` | Test Lab |
+| `App/HistoryView.swift`, `Shared/HistoryStore.swift` | History log |
+| `App/DiagnosticsView.swift`, `Shared/Diagnostics.swift` | Diagnostics report, hand-off log |
+| `App/HostReturn.swift` | Private-API return to host app (unverified) |
+| `Keyboard/KeyboardViewController.swift`, `Keyboard/AppOpener.swift` | Keyboard UI, opening the app, insert and polling |
+| `Shared/SharedStore.swift`, `Shared/DarwinNotifications.swift` | Cross-process hand-off |
+| `Packages/FlowCleanup/Sources/FlowCleanup/` | `Rules.swift`, `TextCleaner.swift`, `SelfCorrections.swift`, `Numbers.swift`, `TranscriptAccumulator.swift`, `GainNormalizer.swift`, `ChunkJoin.swift`, `OutputGuard.swift`, `OutputGuardV2.swift` (checkV3), `LLMPromptV4.swift`, `LLMPromptV5.swift`, `AllowedWordsGrammar.swift`, `LLMBackendPolicy.swift`, `PostPolish.swift` |
+| `Packages/FlowCleanup/Sources/FlowCleanup/EditFreedom.swift`, `EditFreedomGuard.swift`, `WordDiff.swift` | **Untracked (in progress for v4.2):** AI edit freedom levels (Strict/Balanced/Loose, default Balanced, with Soundex/Levenshtein "sound-alike" substitutions, 15% changed-word cap) and the word-diff for History |
+| `Config/Shared.xcconfig` | All identifiers: `BUNDLE_ID_BASE`, keyboard = `.keyboard`, `APP_GROUP_ID = group.$(BUNDLE_ID_BASE)`, URL scheme |
+| `project.yml` | XcodeGen spec. `MARKETING_VERSION 4.1`, `CURRENT_PROJECT_VERSION 5`. The .xcodeproj isn't committed |
+| `.github/workflows/build.yml`, `simulator-test.yml` | "Build IPA" and "Simulator test" (now on **macos-26**; strict gate so UI test failures fail the job) |
+| `tools/grade_testlab.py`, `tools/testlab_to_eval.py` | Grade a Test Lab export, and convert it to eval cases |
+| `docs/` | `app-groups-sideloading.md`, `engines-and-return.md`, `test-lab.md` (export schemas) |
+| `README.md` | User-facing overview, install, limitations |
+
+**Evals repo `/workspace/flowdictate-evals/`** (local, not pushed):
+
+| Path | What |
+|---|---|
+| `EVALS.md` | Scoreboards, including the "Phase 2: held-out pass rate (golden-v2)" table |
+| `PROGRESS.md` | Evals work log, including the 1.5B LoRA status |
+| `results/history.json` | One row per scored configuration over time |
+| `golden/cases.jsonl` (dev, 292 + device), `golden/heldout/heldout.jsonl` (168) | Golden sets. Golden-v2 has 318 dev+device cases and 168 held-out. The device case `d-corr-dinner-1` is in `cases.jsonl` |
+| `tools/pipeline_v2.py`, `score_v2.py`, `reguard.py`, `guard.py`, `grammar.py`, `cleanup_prompt.py` | Run and score pipeline configs |
+| `tools/judge.py`, `validate_judge.py` | Qwen3-4B judge (77.5% agreement with 40 hand labels, conservative) |
+| `tools/phase2_chain5.sh` | 1.5B LoRA → GGUF export → held-out eval, resumable (rerun to continue) |
+| `tools/ft/train_lora.py` | CPU LoRA training (`--lowmem`: bf16 frozen base, bs 4, maxlen 448, checkpoint every 25 steps) |
+| `tools/ft/export_gguf.sh` | Merge the adapter and quantize to Q4_K_M |
+| `work/ft/train3.jsonl` | Fine-tune data v3: 6,000 pairs, including run-on and email-layout generators. Held-out overlap 0 |
+| `work/ft/lora3-1.5b/` | LoRA adapter and checkpoints |
+| `models/llm/` | GGUFs, including `qwen2.5-1.5b-flowft3-q4_k_m.gguf` (custom 1.5B, 986 MB, sha256 `66132976ce1a9fa1632d8b88360436bd1fa0331534b815109e8a4de58703932c`) and `qwen2.5-0.5b-flowft2-q4_k_m.gguf` (398 MB) |
+| `.venv-cohere/` | Python env for training |
+| `engines/llama.cpp/cmake-out/` | llama.cpp build (named so it survives a box replacement) |
+| `patches/README.md`, `patches/flowcleanup-phase2-rules-and-guard.diff` | Phase-2 app patch. It targeted f0311a9 and **has since been applied** in v4.1 (027cd93) |
+| `docs/` | `engines.md`, `llm-integration.md`, `personalization.md`, `phase2-notes.md`, `phase2-results.md` |
+
+**Artifacts `/workspace/dictation-app-artifacts/`:**
+- `v4/` has the v4 IPA and `PROGRESS.md`, the app-side progress log. **Read it for the latest app status.**
+- `testlab-run1/` and `testlab-v4/` hold the Test Lab exports and `graded.md` scorecards.
+- `review-meta-muse-027cd93.md` is the outside code review.
+- `sim-test/` has the Simulator test outputs.
+
+---
+
+## 4. How to build and install
+
+**Build the IPA** (no Mac needed):
+1. Push to `main` in st-kemp/flow-dictate, or run **Actions → Build IPA → Run workflow**.
+   - Steps: newest Xcode → `swift test` for FlowCleanup → `xcodegen generate` → unsigned `xcodebuild archive` → package.
+2. Download the **FlowDictate-ipa** artifact. Inside:
+   - `FlowDictate.ipa`: ad-hoc signed, **with** the App Group entitlement. **Use this one.**
+   - `FlowDictate-unsigned.ipa`: a fallback.
+3. Also run **Simulator test**. Since bedbb9b it's a strict gate, so a UI test failure fails the job.
+4. Check the runs:
+   ```bash
+   gh run list -R st-kemp/flow-dictate -L 10
+   gh run download <run-id> -R st-kemp/flow-dictate -n FlowDictate-ipa -D /workspace/dictation-app-artifacts/<version>/
+   ```
+   - **This morning's problem:** jobs on both macos-15 and macos-26 sat queued for about 15 minutes and were then cancelled ("job was not acquired by Runner"). Workflows were moved to macos-26 in 089b3e2. If this happens again, re-run later.
+
+**Copy to Stephen's laptop** (the one in Downloads is `C:\Users\steph\Downloads\FlowDictate-v4.ipa`). Use CopyFromBox with his machine id, or ask the parent to deliver the file.
+
+**Install with Sideloadly (Windows):**
+1. Drag the IPA into Sideloadly, enter the Apple ID, and click Start.
+2. On the iPhone, enable Developer Mode and trust the developer app.
+3. In the app, tap **Download** on the welcome screen to fetch the 1.1 GB Qwen model.
+4. Add the Flow keyboard and turn on **Allow Full Access**.
+5. Re-sign every 7 days.
+
+**Package unit tests (Linux):**
+`swift test --package-path Packages/FlowCleanup`. Swift isn't on PATH on the box right now; it's installed per user and has disappeared after box replacements before.
+
+---
+
+## 5. Current state & version history
+
+| Commit | Version | Contents |
+|---|---|---|
+| 8155a83 / 9244f5e | v3 | Full transcript across pauses, chunked AI cleanup, QWERTY keyboard, Test Lab, History, auto-insert sessions |
+| b0af5e2 | | Fixes from Test Lab run 1: quiet-speech capture, diagnostics, host return |
+| 9f415ee, 7bb2834 | | Rules gaps (clause-restart corrections, numbers to digits), OutputGuard |
+| 7515e3b … c516978 | v4.0 (4) | Onboard Qwen LLM engine (llama.swift 3.1.1), model download/verify, Whisper mode, Test Lab runs every engine |
+| **f0311a9** | **v4.0** | Model warm-up for the state the app will dictate in. **Last IPA Stephen has:** `/workspace/dictation-app-artifacts/v4/FlowDictate.ipa`, 5,495,818 bytes |
+| 8407465 | | **Keyboard result hand-off fix:** per-result files, keyboard polling, insert verification, visible Insert button, hand-off log. Rules for "actually maybe Y" and "... instead" corrections (the dinner sentence). Wording guard |
+| 027cd93 | v4.1 (5) | Prompt v5, guard v3, rules-v5, sticky per-session LLM backend |
+| 335e330 | | Onboard deadline starts after the warm-up load (cold-start timeout) |
+| bedbb9b | | Review fixes: overall cleanup budget, visible fallback note, Whisper wait cap, strict Simulator CI gate, no duplicate-prone insert retries |
+| ecb5055 | | Chunk joins keep one space (no paragraph break); "no way" (misheard "no wait") is a correction marker |
+| 089b3e2 | | CI on macos-26; **allowed-words grammar wired** into the sampler; v4 migration waits for the model download; CI-only hand-off seed + Simulator UI test |
+| 6315e6f | | Rules: "maybe we could try X or actually no let's do Y" drops the earlier suggestion (Test Lab long-003 / g057) |
+| 63ecbb9 | | "Use basic cleanup now" button |
+| eebc096 | | README update |
+| d05cb7d | | CI runners switched to macos-15-intel |
+| **b35bcc2** | | WIP AI edit freedom library (Strict/Balanced/Loose guard, SoundAlike, word diff). Library only, not wired into app/Settings. Default Strict. Package tests 80/80 pass |
 
 **Uncommitted work in the app repo:**
 - `Packages/FlowCleanup/Sources/FlowCleanup/EditFreedom.swift` (untracked)
