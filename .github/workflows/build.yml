@@ -40,6 +40,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/FlowDictate.xcarchive" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            FD_GIT_COMMIT="${GITHUB_SHA::7}" \
             | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E 'error:|warning:|ARCHIVE' || true
           test -d "$RUNNER_TEMP/FlowDictate.xcarchive/Products/Applications/FlowDictate.app"
 

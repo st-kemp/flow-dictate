@@ -7,6 +7,8 @@ struct ContentView: View {
     @AppStorage(Prefs.spokenPunctuation) private var spokenPunctuation = true
     @State private var copied = false
     @State private var tryText = ""
+    @State private var style = StyleStore.current
+    @State private var showRaw = false
 
     var body: some View {
         NavigationStack {
@@ -14,13 +16,14 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     transcript
                     recordButton
+                    sessionBar
                     tryField
                     if let message = dictation.errorMessage {
                         Label(message, systemImage: "exclamationmark.triangle")
                             .font(.callout)
                             .foregroundStyle(Color.red)
                     }
-                    if dictation.phase == .idle && !dictation.finalText.isEmpty {
+                    if dictation.isNotRecording && !dictation.finalText.isEmpty {
                         returnHint
                         comparison
                     }
@@ -35,7 +38,7 @@ struct ContentView: View {
     }
 
     private var displayText: String {
-        if dictation.phase == .idle && !dictation.finalText.isEmpty { return dictation.finalText }
+        if dictation.isNotRecording && !dictation.finalText.isEmpty { return dictation.finalText }
         return dictation.liveText
     }
 
@@ -43,8 +46,8 @@ struct ContentView: View {
         switch dictation.phase {
         case .listening: return "Listening… you can switch apps, it keeps going"
         case .processing: return "Cleaning up…"
-        case .idle:
-            if dictation.finalText.isEmpty { return "Ready" }
+        case .idle, .ready:
+            if dictation.finalText.isEmpty { return dictation.phase == .ready ? "Session active · tap Dictate on the keyboard" : "Ready" }
             return dictation.usedAIPolish ? "Cleaned up with Apple Intelligence" : "Cleaned up"
         }
     }
@@ -59,6 +62,29 @@ struct ContentView: View {
                 .foregroundStyle(displayText.isEmpty ? Color.secondary : Color.primary)
                 .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
                 .textSelection(.enabled)
+            if dictation.phase == .listening {
+                Text("\(Self.wordCount(dictation.liveText)) words so far")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+            if dictation.isNotRecording && !dictation.lastRaw.isEmpty {
+                DisclosureGroup(isExpanded: $showRaw) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(dictation.lastRaw)
+                            .font(.callout)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(dictation.lastAIStatus)
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .padding(.top, 4)
+                } label: {
+                    Text("Show raw · heard \(Self.wordCount(dictation.lastRaw)) words, kept \(Self.wordCount(dictation.finalText))")
+                        .font(.caption)
+                }
+                .accessibilityIdentifier("showRaw")
+            }
         }
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -76,6 +102,26 @@ struct ContentView: View {
         .buttonStyle(.borderedProminent)
         .tint(listening ? Color.red : Color.accentColor)
         .disabled(dictation.phase == .processing)
+    }
+
+    @ViewBuilder
+    private var sessionBar: some View {
+        if dictation.isSessionActive, let end = dictation.sessionEndsAt {
+            HStack {
+                Label {
+                    Text("Session active until ") + Text(end, style: .time)
+                } icon: {
+                    Image(systemName: "waveform")
+                }
+                .font(.caption)
+                .foregroundStyle(Color.secondary)
+                Spacer()
+                if dictation.phase == .ready {
+                    Button("End session") { Task { await dictation.endSession() } }
+                        .font(.caption)
+                }
+            }
+        }
     }
 
     /// A place to try the Flow keyboard without leaving the app.
@@ -126,9 +172,18 @@ struct ContentView: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
+    static func wordCount(_ s: String) -> Int {
+        s.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
     private var settings: some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle("AI cleanup (Apple Intelligence)", isOn: $aiPolish)
+            Picker("Style", selection: $style) {
+                ForEach(WritingStyle.allCases) { s in Text(s.title).tag(s) }
+            }
+            .onChange(of: style) { _, newValue in StyleStore.current = newValue }
+            .onAppear { style = StyleStore.current }
             Text(LLMPolisher.availabilityDescription)
                 .font(.caption)
                 .foregroundStyle(Color.secondary)
@@ -138,6 +193,18 @@ struct ContentView: View {
             } label: {
                 Label("Test cleanup", systemImage: "wand.and.stars")
             }
+            NavigationLink {
+                HistoryView()
+            } label: {
+                Label("History", systemImage: "clock.arrow.circlepath")
+            }
+            .accessibilityIdentifier("historyLink")
+            NavigationLink {
+                TestLabView()
+            } label: {
+                Label("Developer · Test Lab", systemImage: "checklist")
+            }
+            .accessibilityIdentifier("testLabLink")
         }
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -149,9 +216,9 @@ struct SetupGuide: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Set up the keyboard").font(.headline)
             Text("1. Settings › General › Keyboard › Keyboards › Add New Keyboard › Flow.")
-            Text("2. Tap Flow and turn on Allow Full Access (needed for the clipboard fallback).")
-            Text("3. In any app, hold or tap 🌐 to switch to Flow, then tap Dictate.")
-            Text("4. Talk, swipe back to your app, tap Stop & insert on the keyboard (or Stop here and go back).")
+            Text("2. Tap Flow and turn on Allow Full Access (iOS 26 needs it to open this app, and for the clipboard fallback).")
+            Text("3. In any app, hold or tap 🌐 to switch to Flow, then tap the white waveform button. The first time, this app opens and starts a session: tap ◀︎ at the top-left to go back.")
+            Text("4. While the session is active, the waveform button starts and stops recording right in the keyboard, and the cleaned text is typed in for you.")
         }
         .font(.callout)
         .padding()

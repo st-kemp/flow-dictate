@@ -1,8 +1,10 @@
 import Foundation
 
-/// Cross-process signals between app and keyboard (carry no data).
+/// Cross-process signals between app and keyboard (carry no data; data goes through the App Group).
 enum DarwinName {
+    static let startRequested = AppConfig.appGroupID + ".start"
     static let stopRequested = AppConfig.appGroupID + ".stop"
+    static let endSessionRequested = AppConfig.appGroupID + ".endsession"
     static let dictationFinished = AppConfig.appGroupID + ".finished"
     static let stateChanged = AppConfig.appGroupID + ".state"
 }
