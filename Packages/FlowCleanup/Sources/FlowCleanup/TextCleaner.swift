@@ -48,7 +48,7 @@ public enum TextCleaner {
         if options.removeFillers { tokens = Fillers.remove(tokens) }
         if options.applySelfCorrections { tokens = SelfCorrections.apply(tokens) }
         if options.collapseRepeats { tokens = Repeats.collapse(tokens) }
-        if options.convertNumbers { tokens = Numbers.apply(tokens) }
+        if options.convertNumbers { tokens = Numbers.apply(Meridiem.join(tokens)) }
         tokens = Places.apply(tokens)
         if options.splitRunOnQuestions { tokens = RunOnQuestions.split(tokens) }
         return Formatter.render(tokens, ensureTerminalPunctuation: options.ensureTerminalPunctuation,

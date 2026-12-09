@@ -46,13 +46,13 @@ public enum OutputGuard {
                                 "can you", "could you", "would you", "will you", "do you", "does that", "is that", "are you",
                                 "let me know", "i was wondering", "i think", "i guess", "maybe we", "we should", "let us", "lets"]
 
-    /// Wording locks on top of check(): rejects the model's text when
+    /// Guard v3 (word retention, new numbers, dropped names, at most one added word, kept line breaks) plus wording locks: rejects the model's text when
     /// - it keeps a spoken correction phrase that the rules resolved ("actually maybe"), or
     /// - it swaps a question/hedge opener that the rules kept ("how does" -> "how about"), or
     /// - it drops a question mark that the rules put in.
     /// Used by the onboard-llm engine; falls back to the rules text.
     public static func checkWording(raw: String, output: String, rules: String) -> Verdict {
-        let base = check(raw: raw, output: output, rules: rules)
+        let base = checkV3(raw: raw, output: output, rules: rules)
         if !base.isOK { return base }
         if let residue = PolishValidator.correctionResidue(in: output, reference: rules) {
             return .rejected("correction_residue:" + residue)

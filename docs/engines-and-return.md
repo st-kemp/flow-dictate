@@ -19,7 +19,8 @@
   and `PolishValidator.correctionResidue`, per-chunk fallback to the rules text, then `PostPolish`.
 - Runtime (`LlamaRunner`, App/LlamaRunner.swift): llama.cpp via mattt/llama.swift 3.1.1 (exact), main app only. n_ctx 2048, n_batch 512,
   greedy, no repetition penalty, stop at <|im_end|> or min(1500, words x 2.5 + 80) tokens, deadline 8 s per chunk on Metal / 15 s on CPU.
-  Metal (all layers) in the foreground, CPU (n_gpu_layers 0, no KQV / op offload) in the background; switching reloads the model.
+  Metal (all layers) for in-app sessions while the app is on screen, CPU (n_gpu_layers 0, no KQV / op offload) otherwise; switching reloads the model.
+  v4.1: a session started from the keyboard stays on the CPU for its whole life (LLMBackendPolicy), so the model loads once per session on the backend it dictates on and is kept warm (with its cached prompt prefix) until the session ends. Prompt v5 (n_ctx 3072) and guard v3 are used; rules-v5 adds spoken quotes/punctuation words and repeats.
   The prompt prefix (system + few-shot turns, ~990 tokens) is decoded once per load and kept in the KV cache; each dictation does
   `llama_memory_seq_rm` from the prefix and decodes only its own turn. Loaded when a session starts, unloaded on memory warnings
   and when the session ends.

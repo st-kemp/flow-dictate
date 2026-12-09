@@ -141,6 +141,7 @@ final class DictationController: ObservableObject {
             Task { await activateSession() }
         default:
             if fromKeyboard {
+                if phase == .idle { OnboardLLMEngine.keyboardSession = true }
                 handoffMessage = "Recording started — returning…"
                 handoffReturned = false
                 showHandoff = true
@@ -153,6 +154,7 @@ final class DictationController: ObservableObject {
     }
 
     func toggle() {
+        if phase == .idle { OnboardLLMEngine.keyboardSession = false }
         Task {
             if phase == .listening { await stopListening() } else { await startListening() }
         }
@@ -175,6 +177,7 @@ final class DictationController: ObservableObject {
             return false
         }
         phase = .ready
+        DictationSessionFlag.isActive = true
         extendSession()
         startHeartbeat()
         OnboardLLMEngine.warmUp()
@@ -277,7 +280,7 @@ final class DictationController: ObservableObject {
             let pbChanged = UIPasteboard.general.changeCount != pbBefore
             let appState = UIApplication.shared.applicationState
             lastHandoffReport = "shared container: " + (SharedContainer.resolved.isShared ? "yes" : "NO")
-                + ", result file: " + (store.resultFileWritten ? "written" : "NOT written")
+                + ", result file: " + (HandoffStore.lastResultFileWritten ? "written" : "NOT written")
                 + ", clipboard write: " + (pbChanged ? "changed the clipboard" : "did NOT change the clipboard")
                 + ", app " + (appState == .active ? "in foreground" : "in background")
                 + ", cleanup " + String(format: "%.1f s", lastCleanupSeconds) + " (" + result.engine + ")"
@@ -296,6 +299,8 @@ final class DictationController: ObservableObject {
         if phase == .listening || phase == .processing { return }
         phase = .idle
         sessionEndsAt = nil
+        DictationSessionFlag.isActive = false
+        OnboardLLMEngine.keyboardSession = false
         teardownAudio()
         // Free the model's memory (about 1.2 GB) with the session; it reloads on the next one.
         Task { await LlamaRunner.shared.unload() }

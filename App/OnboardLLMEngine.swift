@@ -28,7 +28,7 @@ struct OnboardLLMEngine: CleanupEngine {
     func clean(_ request: CleanupRequest) async -> EngineRun {
         let start = Date()
         let model = LLMModel.selected
-        var detail: [String: String] = ["model": model.rawValue, "prompt": LLMPromptV4.version]
+        var detail: [String: String] = ["model": model.rawValue, "prompt": LLMPromptV5.version]
         guard LlamaRunner.isCompiledIn, let url = ModelFiles.readyURL(for: model) else {
             detail["fallback"] = "unavailable"
             return EngineRun(engine: id, text: nil, status: unavailableReason + " Rules used.",
@@ -38,7 +38,8 @@ struct OnboardLLMEngine: CleanupEngine {
         guard !rules.isEmpty else {
             return EngineRun(engine: id, text: nil, status: "Nothing to clean.", seconds: 0, detail: detail)
         }
-        let gpu = await MainActor.run { UIApplication.shared.applicationState == .active }
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        let gpu = LLMBackendPolicy.useGPU(appActive: active, keyboardSession: Self.keyboardSession)
         detail["backend"] = gpu ? "metal" : "cpu"
 
         let chunks = PolishChunker.chunks(rules, target: 110, max: 150)
@@ -94,16 +95,20 @@ struct OnboardLLMEngine: CleanupEngine {
         return EngineRun(engine: id, text: text, status: status, seconds: seconds, detail: detail)
     }
 
-    /// Loads the model and caches the prompt prefix ahead of the first dictation (called when a session starts).
+    /// True while the current session was started from the keyboard: the app is then in the background whenever the
+    /// user dictates, so the model stays on the CPU for the whole session (no Metal load, no reload when the app
+    /// moves to the background).
+    nonisolated(unsafe) static var keyboardSession = false
+
+    /// Loads the model and caches the prompt prefix ahead of the first dictation, on the backend the session will
+    /// dictate on (LLMBackendPolicy). Called when a session starts and when the app changes between foreground and
+    /// background; does nothing when the right backend is already loaded.
     static func warmUp() {
         guard LlamaRunner.isCompiledIn, Prefs.bool(Prefs.aiPolish),
               Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID) == "onboard-llm",
               let url = ModelFiles.readyURL(for: LLMModel.selected) else { return }
         Task { @MainActor in
-            // When the keyboard opened the app, it returns to the host app within a couple of seconds: wait, then load
-            // for the state the app will dictate in (CPU in the background), so the first dictation doesn't reload.
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            let gpu = UIApplication.shared.applicationState == .active
+            let gpu = LLMBackendPolicy.useGPU(appActive: UIApplication.shared.applicationState == .active, keyboardSession: keyboardSession)
             Task.detached(priority: .utility) { _ = try? await LlamaRunner.shared.prepare(path: url.path, gpu: gpu) }
         }
     }
@@ -113,9 +118,23 @@ struct OnboardLLMEngine: CleanupEngine {
     /// Unload on memory warnings.
     @MainActor static func installObservers() {
         guard memoryObserver == nil else { return }
+        // Moving between foreground and background changes the right backend for in-app sessions: switch right away
+        // (in the background of a session nobody is waiting) instead of inside the next dictation.
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in
+                    if DictationSessionFlag.isActive { warmUp() }
+                }
+            }
+        }
         memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
                                                                 object: nil, queue: .main) { _ in
             Task { await LlamaRunner.shared.unload() }
         }
     }
+}
+
+/// Whether a dictation session is alive (set by DictationController); the model only warms up for live sessions.
+enum DictationSessionFlag {
+    nonisolated(unsafe) static var isActive = false
 }

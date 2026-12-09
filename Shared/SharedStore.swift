@@ -62,9 +62,26 @@ enum SharedFiles {
     static let resultPrefix = "result-"
     static let eventPrefix = "kbevent-"
 
+    @discardableResult
     static func writeRecord(_ prefix: String, id: String, _ object: [String: Any]) -> Bool {
         let safe = id.filter { $0.isLetter || $0.isNumber || $0 == "-" }
         return write(prefix + String(safe.prefix(60)) + ".json", object)
+    }
+
+    /// Deletes all but the newest keep records with this prefix.
+    static func prune(_ prefix: String, keep: Int) {
+        guard let dir = SharedContainer.resolved.containerURL,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        var dated: [(name: String, date: Double)] = []
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+            let d = read(name)
+            let t: Double = (d?["date"] as? Double) ?? 0
+            dated.append((name: name, date: t))
+        }
+        dated.sort { $0.date > $1.date }
+        for item in dated.dropFirst(keep) {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(item.name))
+        }
     }
 
     /// Records with this prefix, newest first. Prunes records older than maxAge.
@@ -130,23 +147,15 @@ struct HandoffStore {
     var isShared: Bool { SharedContainer.resolved.isShared }
 
     /// Whether the last save() wrote its per-result file (for Diagnostics).
-    private(set) var resultFileWritten = false
+    nonisolated(unsafe) static var lastResultFileWritten = false
 
     /// Writes the result to its own file (result-<id>.json). app.json is only the legacy copy: before v4.1 the
     /// heartbeat's read-modify-write of app.json could overwrite a result saved a moment earlier.
     @discardableResult
     func save(_ text: String, id: String = UUID().uuidString) -> String {
         let now = Date().timeIntervalSince1970
-        resultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id])
-        // Keep the newest few result files.
-        if let dir = SharedContainer.resolved.containerURL,
-           let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
-            let files = names.filter { $0.hasPrefix(SharedFiles.resultPrefix) }
-                .map { dir.appendingPathComponent($0) }
-                .sorted { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
-                        > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-            for old in files.dropFirst(10) { try? FileManager.default.removeItem(at: old) }
-        }
+        Self.lastResultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id])
+        SharedFiles.prune(SharedFiles.resultPrefix, keep: 10)
         var d = SharedFiles.read(file) ?? [:]
         d["text"] = text
         d["date"] = now
@@ -298,7 +307,7 @@ enum KeyboardEventLog {
     static func recent(limit: Int = 8) -> [String] {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"
-        return SharedFiles.records(SharedFiles.eventPrefix).prefix(limit).map { d in
+        return SharedFiles.records(SharedFiles.eventPrefix).prefix(limit).map { d -> String in
             let t = f.string(from: Date(timeIntervalSince1970: d["date"] as? Double ?? 0))
             let detail = d["detail"] as? String ?? ""
             return t + " " + (d["event"] as? String ?? "?") + (detail.isEmpty ? "" : " (" + detail + ")")

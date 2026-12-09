@@ -50,7 +50,7 @@ actor LlamaRunner {
         #endif
     }
 
-    static let contextSize = 2048
+    static let contextSize = 3072
     static let batchSize = 512
 
     /// What's loaded, for Diagnostics.
@@ -105,7 +105,7 @@ actor LlamaRunner {
         loadedGPU = gpu
 
         // Prefix cache: decode the static prompt once.
-        var prefix = try tokenize(LLMPromptV4.chatMLPrefix, addSpecial: true)
+        var prefix = try tokenize(LLMPromptV5.chatMLPrefix, addSpecial: true)
         try decode(&prefix)
         prefixCount = prefix.count
         let ms = Int(Date().timeIntervalSince(start) * 1000)
@@ -123,10 +123,10 @@ actor LlamaRunner {
         llama_sampler_reset(sampler)
 
         let prefillStart = Date()
-        var turn = try tokenize(LLMPromptV4.chatMLSuffix(transcript: transcript), addSpecial: false)
+        var turn = try tokenize(LLMPromptV5.chatMLSuffix(transcript: transcript), addSpecial: false)
         let room = Self.contextSize - prefixCount - turn.count
         guard room > 32 else { throw RunnerError.tooLong(turn.count) }
-        let limit = min(LLMPromptV4.maxTokens(inputTokens: max(8, inputWords)), room - 1)
+        let limit = min(LLMPromptV5.maxTokens(inputTokens: max(8, inputWords)), room - 1)
         try decode(&turn)
         let prefillMs = Int(Date().timeIntervalSince(prefillStart) * 1000)
 

@@ -9,6 +9,7 @@ enum SpokenPunctuation {
         (["exclamation", "point"], "!"),
         (["exclamation", "mark"], "!"),
         (["full", "stop"], "."),
+        (["dot", "dot", "dot"], "..."),
         (["semicolon"], ";"),
         (["colon"], ":"),
         (["comma"], ","),
@@ -20,14 +21,30 @@ enum SpokenPunctuation {
         "the", "a", "an", "this", "that", "grace", "trial", "waiting", "time", "my", "your", "his", "her",
         "our", "their", "each", "per", "free", "same", "billing", "first", "second", "third", "last", "next",
     ]
+    /// "the new line of products", "a new paragraph", "a full stop", "the comma splice": a determiner right before
+    /// a command word means the words are meant literally.
+    static let literalBlockers: Set<String> = ["the", "a", "an", "this", "that", "our", "my", "your", "his", "her", "their", "another", "each", "every"]
+    static let quoteOpen: [[String]] = [["open", "quote"], ["begin", "quote"], ["quote", "unquote"]]
+    static let quoteClose: [[String]] = [["close", "quote"], ["end", "quote"], ["unquote"]]
     /// "a colon cleanse", "the colon": only a command after an ordinary word.
     static let colonBlockers: Set<String> = ["the", "a", "an", "my", "your", "his", "her", "their", "our"]
 
     static func apply(_ input: [Token]) -> [Token] {
         var out: [Token] = []
         var i = 0
+        var openQuote = false
+        var pendingLead = ""
         while i < input.count {
+            // open quote ... close quote -> "..."
+            if let q = quoteOpen.first(where: { Match.words($0, input, i) }), q != ["quote", "unquote"],
+               quoteClose.contains(where: { c in (i + q.count..<input.count).contains { Match.words(c, input, $0) } }) {
+                pendingLead += "\""; openQuote = true; i += q.count; continue
+            }
+            if openQuote, let c = quoteClose.first(where: { Match.words($0, input, i) }), let p = out.indices.last {
+                out[p].trail = Punct.stripped(out[p].trail) + "\""; openQuote = false; i += c.count; continue
+            }
             if let cmd = commands.first(where: { Match.words($0.words, input, i) }),
+               !(literalBlockers.contains(out.last?.key ?? "") && cmd.words != ["period"] && cmd.words != ["colon"]),
                !(cmd.words == ["period"] && (out.last.map { periodBlockers.contains($0.key) } ?? false)),
                !(cmd.words == ["colon"] && (out.last.map { colonBlockers.contains($0.key) } ?? true)) {
                 if !out.isEmpty {
@@ -41,10 +58,38 @@ enum SpokenPunctuation {
                 i += cmd.words.count
                 continue
             }
-            out.append(input[i])
+            var tok = input[i]
+            if !pendingLead.isEmpty {
+                // A quotation starts a sentence of its own: "she said open quote call me" -> she said, "Call me
+                tok.lead = pendingLead + tok.lead; pendingLead = ""
+                if let f = tok.core.first, f.isLowercase { tok.core = f.uppercased() + tok.core.dropFirst() }
+                if let p = out.indices.last, ["said", "says", "say", "asked", "asks", "wrote", "replied", "told", "yelled"].contains(out[p].key),
+                   Punct.stripped(out[p].trail) == out[p].trail { out[p].trail += "," }
+            }
+            out.append(tok)
             i += 1
         }
         return out
+    }
+}
+
+/// "3:30 p m" / "seven a m": the recognizer splits am/pm into two letters. Join them after a number.
+enum Meridiem {
+    static let numberWords: Set<String> = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "fifteen", "thirty", "forty", "fifty", "oclock", "o'clock", "twenty"]
+    static func join(_ input: [Token]) -> [Token] {
+        var t = input
+        var i = 1
+        while i + 1 < t.count {
+            let prev = t[i - 1]
+            if ["a", "p"].contains(t[i].key), t[i + 1].key == "m", t[i].trail.isEmpty, prev.trail.isEmpty,
+               prev.core.last?.isNumber == true || numberWords.contains(prev.key) {
+                t[i].core = t[i].key + "m"; t[i].trail = t[i + 1].trail
+                t.remove(at: i + 1)
+            }
+            i += 1
+        }
+        return t
     }
 }
 
@@ -254,6 +299,7 @@ enum Repeats {
     static let intentional: Set<String> = [
         "had", "that", "very", "really", "so", "no", "bye", "ha", "haha", "yeah", "yes", "much", "many",
         "far", "more", "okay", "ok", "go", "knock", "tsk", "blah", "la", "na",
+        "long", "big", "little", "super", "way", "too", "please", "now", "never", "again",
     ]
     /// Digits read out one by one ("five five five one two three four") are never stutters.
     static let digitWords: Set<String> = ["zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "double", "triple"]
