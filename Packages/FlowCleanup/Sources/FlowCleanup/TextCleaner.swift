@@ -5,6 +5,8 @@ public struct CleanupOptions: Equatable, Sendable {
     public var removeFillers: Bool
     public var collapseRepeats: Bool
     public var applySelfCorrections: Bool
+    /// Puts a sentence break before a question that starts mid-sentence ("... Wednesday how does 8:30 PM sound ...").
+    public var splitRunOnQuestions: Bool
     public var spokenPunctuation: Bool
     public var ensureTerminalPunctuation: Bool
     /// Phone numbers, money, percentages, clock times and dates as digits.
@@ -17,6 +19,7 @@ public struct CleanupOptions: Equatable, Sendable {
         removeFillers: Bool = true,
         collapseRepeats: Bool = true,
         applySelfCorrections: Bool = true,
+        splitRunOnQuestions: Bool = true,
         spokenPunctuation: Bool = true,
         ensureTerminalPunctuation: Bool = true,
         vocabulary: [String] = [],
@@ -27,6 +30,7 @@ public struct CleanupOptions: Equatable, Sendable {
         self.removeFillers = removeFillers
         self.collapseRepeats = collapseRepeats
         self.applySelfCorrections = applySelfCorrections
+        self.splitRunOnQuestions = splitRunOnQuestions
         self.spokenPunctuation = spokenPunctuation
         self.ensureTerminalPunctuation = ensureTerminalPunctuation
     }
@@ -46,6 +50,7 @@ public enum TextCleaner {
         if options.collapseRepeats { tokens = Repeats.collapse(tokens) }
         if options.convertNumbers { tokens = Numbers.apply(tokens) }
         tokens = Places.apply(tokens)
+        if options.splitRunOnQuestions { tokens = RunOnQuestions.split(tokens) }
         return Formatter.render(tokens, ensureTerminalPunctuation: options.ensureTerminalPunctuation,
                                 vocabulary: Names.map(extra: options.vocabulary))
     }
@@ -221,6 +226,12 @@ enum Formatter {
         var w = words
         if ["so", "and", "but", "okay", "ok", "also", "hey"].contains(w[0]) { w.removeFirst() }
         guard w.count >= 2 else { return false }
+        // Tag questions: "does that work for you", "is that okay", "does that sound good".
+        if ["does", "do", "is", "are", "would", "will", "can", "could"].contains(w[0]), ["that", "it", "this"].contains(w[1]),
+           w.count <= 7, w.dropFirst(2).contains(where: { ["work", "sound", "okay", "ok", "good", "fine", "help", "alright"].contains($0) }) {
+            return true
+        }
+        guard w.count >= 2 else { return false }
         if ["what's", "where's", "when's", "who's", "how's"].contains(w[0]) { return true }
         if whWords.contains(w[0]) { return whNext.contains(w[1]) }
         if auxWords.contains(w[0]) {
@@ -295,5 +306,72 @@ enum Names {
             }
         }
         return out
+    }
+}
+
+/// Sentence breaks before questions in run-on dictation that the recognizer didn't punctuate.
+///
+/// "... dinner Wednesday how does 8:30 PM sound at the German restaurant does that work for you" ->
+/// "... dinner Wednesday. How does 8:30 PM sound at the German restaurant? Does that work for you?"
+///
+/// Conservative on purpose: a break goes only before
+/// - "how" + does/do/did/is/are/was/were/about/can/could/would/will/should + subject, or
+/// - does/do/did/is/are/can/could/would/will/should + you/we/that/it/this/they/he/she/there,
+/// when at least 3 words of the current sentence come before it and the word before isn't a verb or conjunction that
+/// takes an embedded question ("wonder how", "know if", "ask whether", "see how", "and how").
+enum RunOnQuestions {
+    static let howNext: Set<String> = ["does", "do", "did", "is", "are", "was", "were", "about", "can", "could", "would", "will", "should"]
+    static let aux: Set<String> = ["does", "do", "did", "can", "could", "would", "will"]
+    /// Nouns that end the clause before a tag question: "at the German restaurant does that work for you".
+    static let clauseEndNouns: Set<String> = [
+        "place", "restaurant", "meeting", "time", "day", "week", "weekend", "night", "morning", "afternoon", "evening",
+        "house", "office", "party", "dinner", "lunch", "breakfast", "movie", "call", "plan", "idea", "price", "trip",
+    ]
+    static let auxSubjects: Set<String> = ["you", "we", "that", "it", "this", "they", "he", "she", "there"]
+    static let embeddedBefore: Set<String> = [
+        "wonder", "wondering", "wondered", "know", "knows", "knew", "ask", "asked", "asking", "see", "saw", "tell", "told",
+        "understand", "remember", "forget", "forgot", "explain", "decide", "decided", "sure", "idea", "question", "think",
+        "thought", "check", "figure", "figured", "learn", "show", "shows", "care", "matters", "matter", "depends", "whether",
+        "if", "and", "or", "but", "so", "about", "of", "to", "that", "what", "why", "when", "where", "how",
+    ]
+    static let clauseSubjects: Set<String> = ["i", "you", "we", "they", "he", "she", "it", "there"]
+
+    static func split(_ input: [Token]) -> [Token] {
+        var t = input
+        var sentenceStart = 0
+        var i = 0
+        while i < t.count {
+            if t[i].endsSentence || t[i].trail.contains("\n") { sentenceStart = i + 1; i += 1; continue }
+            guard i - sentenceStart >= 3, i > 0, !t[i - 1].hasPause, startsQuestion(t, i) else { i += 1; continue }
+            // Close the sentence before it.
+            let prev = t[i - 1]
+            let prevIsQuestion = Formatter.isQuestion(Substring(t[sentenceStart..<i].map { $0.core }.joined(separator: " ")))
+            t[i - 1].trail = Punct.stripped(prev.trail) + (prevIsQuestion ? "?" : ".")
+            sentenceStart = i
+            i += 1
+        }
+        return t
+    }
+
+    static func startsQuestion(_ t: [Token], _ i: Int) -> Bool {
+        guard i + 2 < t.count else { return false }
+        let prev = t[i - 1].key
+        if embeddedBefore.contains(prev) { return false }
+        let w = t[i].key, n1 = t[i + 1].key, n2 = t[i + 2].key
+        if w == "how", howNext.contains(n1) {
+            if ["about", "is", "are", "was", "were"].contains(n1) { return true }   // "how about dinner", "how is it going"
+            if n1 == "does" || n1 == "do" || n1 == "did" {
+                // "how does X sound / look / seem": X can be a time or a noun ("how does 8:30 PM sound").
+                let ahead = ((i + 3)..<min(t.count, i + 6)).contains { ["sound", "sounds", "look", "looks", "seem", "seems"].contains(t[$0].key) }
+                return ahead || clauseSubjects.contains(n2) || n2 == "the"
+            }
+            return clauseSubjects.contains(n2)
+        }
+        if aux.contains(w), ["that", "it", "this"].contains(n1), i + 2 < t.count,
+           ["work", "sound", "sounds", "ok", "okay", "help", "make"].contains(n2),
+           clauseEndNouns.contains(prev) || WordClass.of(prev) != nil {
+            return true
+        }
+        return false
     }
 }

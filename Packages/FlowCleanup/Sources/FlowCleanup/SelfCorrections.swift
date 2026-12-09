@@ -15,7 +15,7 @@ enum SelfCorrections {
     /// Most words "scratch that" may remove when it lands on a clause start.
     static let scratchWindow = 16
 
-    private enum Strength { case strong, medium, needsPause, actuallyMakeThat, makeThat, iMean, sorry, bareNo, bareActually }
+    private enum Strength { case strong, medium, needsPause, actuallyMakeThat, makeThat, iMean, sorry, bareNo, bareActually, actuallyMaybe }
     private struct Marker {
         let words: [String]
         let strength: Strength
@@ -50,8 +50,17 @@ enum SelfCorrections {
         Marker(words: ["i", "mean"], strength: .iMean),
         Marker(words: ["sorry"], strength: .sorry),
         Marker(words: ["no"], strength: .bareNo),
+        Marker(words: ["actually", "maybe"], strength: .actuallyMaybe),
+        Marker(words: ["actually", "perhaps"], strength: .actuallyMaybe),
         Marker(words: ["actually"], strength: .bareActually),
     ]
+
+    /// Verbs after "we should" in a restated suggestion: "actually maybe we should go to the German restaurant instead".
+    private static let suggestionVerbs: Set<String> = [
+        "go", "do", "try", "get", "meet", "have", "eat", "order", "pick", "use", "take", "visit", "make", "book", "see",
+        "watch", "buy", "call", "move", "switch", "choose", "grab",
+    ]
+    private static let determiners: Set<String> = ["the", "a", "an", "my", "our", "your", "his", "her", "their", "this", "that"]
 
     /// Bare "no" is usually just "no": these before or after it keep it.
     private static let bareNoPrev: Set<String> = [
@@ -294,6 +303,10 @@ enum SelfCorrections {
             case .bareNo:
                 if prev.endsSentence || bareNoPrev.contains(prev.key) || bareNoNext.contains(t[last + 1].key) { continue }
                 return Hit(length: length, needsAlignment: true, dropMarkerIfUnsure: false, strict: true)
+            case .actuallyMaybe:
+                // Always a candidate; correct() applies it only when the replacement restates something before it.
+                if prev.endsSentence { continue }
+                return Hit(length: length, needsAlignment: true, dropMarkerIfUnsure: false, strict: false)
             case .bareActually:
                 if prev.endsSentence || bareActuallyPrev.contains(prev.key) { continue }
                 return Hit(length: length, needsAlignment: true, dropMarkerIfUnsure: false, strict: true)
@@ -337,6 +350,10 @@ enum SelfCorrections {
         }
         let window = s..<i
         let pauseBefore = t[i - 1].trail.contains(",")
+
+        if hit.length == 2, t[i].key == "actually", ["maybe", "perhaps"].contains(t[i + 1].key) {
+            return actuallyMaybe(&t, window: window, markerAt: i, markerEnd: mEnd)
+        }
 
         if hit.strict, !restates(t, window: window, markerAt: i, markerEnd: mEnd) { return nil }
         if let a = align(&t, window: window, markerAt: i, markerEnd: mEnd) {
@@ -382,6 +399,67 @@ enum SelfCorrections {
     private static func lowercaseCommon(_ t: inout [Token], at k: Int) {
         guard k < t.count, k > 0, !t[k - 1].endsSentence else { return }
         if commonLowercase.contains(t[k].key) { t[k].core = t[k].core.lowercased() }
+    }
+
+    /// "X, actually maybe Y": the speaker offers Y in place of X.
+    /// 1. Y restates a clause: "at the Italian place actually maybe we should go to the German restaurant instead"
+    ///    -> "at the German restaurant". The words from the subject ("we") to the verb phrase's preposition, and a
+    ///    trailing "instead", are dropped; the replacement must line up with the old phrase (same preposition before
+    ///    it, or both start with a determiner).
+    /// 2. Y is a value of the same kind: "dinner this Tuesday actually maybe Wednesday" -> "dinner Wednesday".
+    private static func actuallyMaybe(_ t: inout [Token], window: Range<Int>, markerAt i: Int, markerEnd mEnd: Int) -> Int? {
+        var end = mEnd
+        while end < t.count, !t[end].endsSentence { end += 1 }
+        let insteadAt: Int? = (mEnd..<end).first { t[$0].key == "instead" }
+
+        // 1. Restated suggestion.
+        var j = mEnd
+        if j + 1 < end, ["we", "i", "let's", "lets"].contains(t[j].key), ["should", "could", "can", "shall"].contains(t[j + 1].key) {
+            j += 2
+            if j < end, suggestionVerbs.contains(t[j].key) {
+                j += 1
+                var newStart = j
+                if j < end, prepositions.contains(t[j].key) { newStart = j + 1 }
+                let newEnd = insteadAt ?? end
+                if newStart < newEnd {
+                    let before = i - 1
+                    var oldStart: Int?
+                    var keptPrep = false
+                    for k in window.reversed() {
+                        if prepositions.contains(t[k].key) { oldStart = k + 1; keptPrep = true; break }
+                        if determiners.contains(t[k].key) { oldStart = k }
+                    }
+                    let newHasDet = determiners.contains(t[newStart].key)
+                    let oldHasDet = oldStart.map { determiners.contains(t[$0].key) } ?? false
+                    if let os = oldStart, os <= before, keptPrep || (newHasDet && oldHasDet) {
+                        t.removeSubrange(os..<newStart)
+                        let shift = newStart - os
+                        if let ia = insteadAt {
+                            let k = ia - shift
+                            if k >= 0, k < t.count, t[k].key == "instead" {
+                                let trail = t[k].trail
+                                t.remove(at: k)
+                                if k > 0, !trail.isEmpty, t[k - 1].trail.isEmpty { t[k - 1].trail = trail }
+                            }
+                        }
+                        lowercaseCommon(&t, at: os)
+                        return window.lowerBound
+                    }
+                }
+            }
+        }
+
+        // 2. Same kind of value right after the marker.
+        let r0 = t[mEnd]
+        if let cls = WordClass.of(r0.key), let k = lastIndex(t, in: window, { WordClass.of($0.key) == cls }) {
+            var start = k
+            if start - 1 >= window.lowerBound, ["this", "next", "last"].contains(t[start - 1].key) { start -= 1 }
+            t.removeSubrange(start..<mEnd)
+            if start > 0, t[start - 1].trail.hasSuffix(",") { t[start - 1].trail = String(t[start - 1].trail.dropLast()) }
+            lowercaseCommon(&t, at: start)
+            return window.lowerBound
+        }
+        return nil
     }
 
     // MARK: - "scratch that"

@@ -58,6 +58,33 @@ enum SharedContainer {
 // MARK: - Small JSON files in the shared container (more reliable across processes than UserDefaults)
 
 enum SharedFiles {
+    /// One file per record, so writers never read-modify-write the same file (two processes, or a timer and a result).
+    static let resultPrefix = "result-"
+    static let eventPrefix = "kbevent-"
+
+    static func writeRecord(_ prefix: String, id: String, _ object: [String: Any]) -> Bool {
+        let safe = id.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        return write(prefix + String(safe.prefix(60)) + ".json", object)
+    }
+
+    /// Records with this prefix, newest first. Prunes records older than maxAge.
+    static func records(_ prefix: String, maxAge: TimeInterval? = 3600) -> [[String: Any]] {
+        guard let dir = SharedContainer.resolved.containerURL,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+        var out: [[String: Any]] = []
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+            let url = dir.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: url),
+                  let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+            if let maxAge, let t = d["date"] as? Double, Date().timeIntervalSince1970 - t > maxAge {
+                try? FileManager.default.removeItem(at: url)
+                continue
+            }
+            out.append(d)
+        }
+        return out.sorted { ($0["date"] as? Double ?? 0) > ($1["date"] as? Double ?? 0) }
+    }
+
     static func read(_ name: String) -> [String: Any]? {
         guard let dir = SharedContainer.resolved.containerURL,
               let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
@@ -102,21 +129,48 @@ struct HandoffStore {
 
     var isShared: Bool { SharedContainer.resolved.isShared }
 
+    /// Whether the last save() wrote its per-result file (for Diagnostics).
+    private(set) var resultFileWritten = false
+
+    /// Writes the result to its own file (result-<id>.json). app.json is only the legacy copy: before v4.1 the
+    /// heartbeat's read-modify-write of app.json could overwrite a result saved a moment earlier.
     @discardableResult
     func save(_ text: String, id: String = UUID().uuidString) -> String {
+        let now = Date().timeIntervalSince1970
+        resultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id])
+        // Keep the newest few result files.
+        if let dir = SharedContainer.resolved.containerURL,
+           let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
+            let files = names.filter { $0.hasPrefix(SharedFiles.resultPrefix) }
+                .map { dir.appendingPathComponent($0) }
+                .sorted { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+                        > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+            for old in files.dropFirst(10) { try? FileManager.default.removeItem(at: old) }
+        }
         var d = SharedFiles.read(file) ?? [:]
         d["text"] = text
-        d["date"] = Date().timeIntervalSince1970
+        d["date"] = now
         d["id"] = id
         SharedFiles.write(file, d)
         return id
     }
 
-    func latest() -> HandoffEntry? {
-        guard let d = SharedFiles.read(file), let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String,
-              let t = d["date"] as? Double else { return nil }
-        return HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t))
+    /// Recent results, newest first (per-result files plus the legacy app.json copy).
+    func recent() -> [HandoffEntry] {
+        var entries: [HandoffEntry] = []
+        for d in SharedFiles.records(SharedFiles.resultPrefix) {
+            if let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String, let t = d["date"] as? Double {
+                entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t)))
+            }
+        }
+        if let d = SharedFiles.read(file), let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String,
+           let t = d["date"] as? Double, !entries.contains(where: { $0.id == id }) {
+            entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t)))
+        }
+        return entries.sorted { $0.date > $1.date }
     }
+
+    func latest() -> HandoffEntry? { recent().first }
 
     func setState(_ state: SessionState) {
         var d = SharedFiles.read(file) ?? [:]
@@ -154,6 +208,12 @@ enum PasteboardHandoff {
             markerType: Data(marker.utf8),
         ]])
     }
+
+    /// Changes whenever anything is copied; lets the keyboard skip pasteboard reads (which can show the paste banner).
+    static var changeCount: Int { UIPasteboard.general.changeCount }
+
+    /// True when the clipboard still carries our result marker (no content read, so no paste prompt).
+    static var hasMarker: Bool { UIPasteboard.general.contains(pasteboardTypes: [markerType]) }
 
     /// The marked result on the clipboard, if any.
     static func read() -> HandoffEntry? {
@@ -217,5 +277,31 @@ final class SessionProbe {
         let pending = waiting
         waiting = [:]
         for (_, done) in pending { done(state, lastRoundTrip) }
+    }
+}
+
+/// Keyboard-side log of the result hand-off (one file per event in the shared container), shown in the app's
+/// Diagnostics so a failed insert can be traced afterwards.
+enum KeyboardEventLog {
+    static func record(_ event: String, detail: String = "") {
+        let now = Date().timeIntervalSince1970
+        SharedFiles.writeRecord(SharedFiles.eventPrefix, id: String(Int(now * 1000)) + "-" + String(UUID().uuidString.prefix(6)),
+                                ["date": now, "event": event, "detail": detail])
+        if let dir = SharedContainer.resolved.containerURL,
+           let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
+            let files = names.filter { $0.hasPrefix(SharedFiles.eventPrefix) }.sorted()
+            for old in files.dropLast(40) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(old)) }
+        }
+    }
+
+    /// Newest first, formatted "HH:mm:ss event detail".
+    static func recent(limit: Int = 8) -> [String] {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return SharedFiles.records(SharedFiles.eventPrefix).prefix(limit).map { d in
+            let t = f.string(from: Date(timeIntervalSince1970: d["date"] as? Double ?? 0))
+            let detail = d["detail"] as? String ?? ""
+            return t + " " + (d["event"] as? String ?? "?") + (detail.isEmpty ? "" : " (" + detail + ")")
+        }
     }
 }

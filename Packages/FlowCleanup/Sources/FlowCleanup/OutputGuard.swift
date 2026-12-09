@@ -41,6 +41,31 @@ public enum OutputGuard {
         return .ok
     }
 
+    /// Question / hedge openers the model tends to swap ("how does 8:30 sound" -> "how about 8:30").
+    static let rewordPhrases = ["how does", "how do", "how did", "how is", "how are", "how about", "how was", "what about",
+                                "can you", "could you", "would you", "will you", "do you", "does that", "is that", "are you",
+                                "let me know", "i was wondering", "i think", "i guess", "maybe we", "we should", "let us", "lets"]
+
+    /// Wording locks on top of check(): rejects the model's text when
+    /// - it keeps a spoken correction phrase that the rules resolved ("actually maybe"), or
+    /// - it swaps a question/hedge opener that the rules kept ("how does" -> "how about"), or
+    /// - it drops a question mark that the rules put in.
+    /// Used by the onboard-llm engine; falls back to the rules text.
+    public static func checkWording(raw: String, output: String, rules: String) -> Verdict {
+        let base = check(raw: raw, output: output, rules: rules)
+        if !base.isOK { return base }
+        if let residue = PolishValidator.correctionResidue(in: output, reference: rules) {
+            return .rejected("correction_residue:" + residue)
+        }
+        let o = " " + normWords(output).joined(separator: " ") + " "
+        let r = " " + normWords(rules).joined(separator: " ") + " "
+        for phrase in rewordPhrases where r.contains(" " + phrase + " ") && !o.contains(" " + phrase + " ") {
+            return .rejected("reworded:" + phrase)
+        }
+        if rules.contains("?"), !output.contains("?") { return .rejected("lost_question_mark") }
+        return .ok
+    }
+
     static func isOrdinalDigits(_ x: String) -> Bool {
         let digits = x.prefix(while: { $0.isNumber })
         guard !digits.isEmpty else { return false }

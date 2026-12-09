@@ -339,7 +339,7 @@ public enum PolishValidator {
         return count
     }
 
-    static let strongCorrections = ["no wait", "wait no", "scratch that", "make that", "strike that", "delete that"]
+    static let strongCorrections = ["no wait", "wait no", "scratch that", "make that", "strike that", "delete that", "actually maybe", "actually perhaps"]
 
     /// A spoken correction that the rules applied (it is gone from the reference) but the model left in its text.
     public static func correctionResidue(in output: String, reference: String) -> String? {

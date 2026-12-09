@@ -23,6 +23,18 @@ final class KeyboardViewController: UIInputViewController {
     private var startWatch: Timer?
     private var pollTicks = 0
 
+    /// Result waiting to be inserted (found in the shared store or on the clipboard, not confirmed in the field yet).
+    private var pendingResult: HandoffEntry?
+    private var pendingSource = ""
+    private var pendingAttempts = 0
+    private var nextAttemptAt = Date.distantPast
+    /// After the keyboard asked to stop, look for a result until this time (covers a missed "finished" signal).
+    private var awaitingResultUntil = Date.distantPast
+    private var seenProcessing = false
+    private var lastPasteboardChange = -1
+    private var cachedPasteboardResult: HandoffEntry?
+    private let insertButton = UIButton(type: .system)
+
     private var layer: Layer = .letters
     private var shift: Shift = .once
     private var lastShiftTap = Date.distantPast
@@ -76,7 +88,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         probe.ping()
         refreshState(force: true)
-        insertFreshDictation()
+        checkForResult(trigger: "appear")
         updateAutoShift()
         writeDiagnosticsReport()
         pollTimer?.invalidate()
@@ -85,6 +97,8 @@ final class KeyboardViewController: UIInputViewController {
             self.pollTicks += 1
             if self.pollTicks % 3 == 0 { self.probe.ping() } // keeps the session state fresh without an App Group
             self.refreshState()
+            // Don't rely on the "finished" signal alone: look for new results on every tick.
+            self.checkForResult(trigger: "poll")
         }
     }
 
@@ -98,7 +112,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        insertFreshDictation()
+        checkForResult(trigger: "textDidChange")
         updateAutoShift()
     }
 
@@ -115,6 +129,9 @@ final class KeyboardViewController: UIInputViewController {
         switch effectiveState {
         case .recording:
             DarwinNotifier.post(DarwinName.stopRequested)
+            awaitingResultUntil = Date().addingTimeInterval(180)
+            seenProcessing = false
+            KeyboardEventLog.record("stop requested")
             showProcessing()
             probe.ping()
         case .processing:
@@ -156,36 +173,135 @@ final class KeyboardViewController: UIInputViewController {
 
     private func dictationFinished() {
         refreshState(force: true)
-        guard view.window != nil else { return } // not on screen: viewWillAppear handles it
-        insertFreshDictation()
+        KeyboardEventLog.record("finished signal", detail: view.window != nil ? "keyboard on screen" : "keyboard not on screen")
+        // Even off screen: remember it; the poll timer runs while the keyboard is shown, viewWillAppear otherwise.
+        checkForResult(trigger: "finished")
+        // The file or clipboard may lag the signal: look again shortly.
+        for delay in [0.3, 1.0, 2.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.checkForResult(trigger: "finished-retry") }
+        }
     }
 
-    /// Inserts a fresh result once: from the App Group, else from the marked clipboard (needs Full Access).
-    @discardableResult
-    private func insertFreshDictation() -> Bool {
-        var candidates: [HandoffEntry] = []
-        if let entry = store.latest() { candidates.append(entry) }
-        if hasFullAccess, let entry = PasteboardHandoff.read() { candidates.append(entry) }
-        for entry in candidates where entry.age < Self.freshWindow && entry.age > -5 && !isConsumed(entry.id) {
-            markConsumed(entry.id)
-            insert(entry.text)
-            insertedUntil = Date().addingTimeInterval(2.5)
-            refreshState(force: true)
-            return true
+    /// Results the keyboard can see: the App Group (per-result files and the legacy app.json), plus the marked
+    /// clipboard when Full Access is on. The clipboard is only read when its change count moved, because reading its
+    /// content can show the iOS paste prompt.
+    private func availableResults() -> [(entry: HandoffEntry, source: String)] {
+        var out = store.recent().map { (entry: $0, source: "shared store") }
+        if hasFullAccess {
+            let change = PasteboardHandoff.changeCount
+            if change != lastPasteboardChange {
+                lastPasteboardChange = change
+                cachedPasteboardResult = PasteboardHandoff.read()
+            }
+            if let pb = cachedPasteboardResult, !out.contains(where: { $0.entry.id == pb.id }) {
+                out.append((entry: pb, source: "clipboard"))
+            }
         }
-        return false
+        return out.sorted { $0.entry.date > $1.entry.date }
+    }
+
+    /// Finds a fresh result that hasn't been inserted and tries to insert it. Called from the "finished" signal, the
+    /// 0.5 s poll, viewWillAppear and textDidChange, so a missed signal or a late write doesn't lose the result.
+    private func checkForResult(trigger: String) {
+        let state = effectiveState
+        if state == .recording || state == .processing {
+            awaitingResultUntil = Date().addingTimeInterval(180)
+            if state == .processing { seenProcessing = true }
+        }
+        if pendingResult == nil {
+            for c in availableResults() where c.entry.age < Self.freshWindow && c.entry.age > -5 && !isConsumed(c.entry.id) {
+                pendingResult = c.entry
+                pendingSource = c.source
+                pendingAttempts = 0
+                nextAttemptAt = .distantPast
+                KeyboardEventLog.record("result found", detail: c.source + ", via " + trigger)
+                break
+            }
+        }
+        guard let pending = pendingResult else {
+            updateInsertButton()
+            // Processing ended, nothing arrived: tell the user where the text is.
+            if seenProcessing, state != .processing, state != .recording {
+                seenProcessing = false
+                if Date() < awaitingResultUntil {
+                    awaitingResultUntil = .distantPast
+                    flash(store.isShared ? "No result received. Menu › Insert last, or copy it in Flow Dictate."
+                                         : "No shared storage with the app. Copy the result in Flow Dictate.", seconds: 6)
+                    KeyboardEventLog.record("processing ended without a result", detail: store.isShared ? "shared store ok" : "no shared container")
+                }
+            }
+            return
+        }
+        // At most 3 automatic insert attempts (each calls insertText, so retrying forever could duplicate text);
+        // after that only the visible Insert button / menu item inserts it.
+        guard pendingAttempts < 3, Date() >= nextAttemptAt else { updateInsertButton(); return }
+        attemptInsert(pending, manual: false)
+    }
+
+    /// Inserts and checks that the text reached the field (documentContextBeforeInput). Unconfirmed results stay
+    /// pending behind a visible "Insert" button.
+    private func attemptInsert(_ entry: HandoffEntry, manual: Bool) {
+        pendingAttempts += 1
+        let outcome = insert(entry.text)
+        switch outcome {
+        case .confirmed:
+            finishPending(entry, note: "inserted")
+            insertedUntil = Date().addingTimeInterval(2.5)
+            KeyboardEventLog.record("inserted", detail: pendingSource + (manual ? ", manual" : ", attempt " + String(pendingAttempts)))
+        case .unverified:
+            // Some text fields don't report their content; assume it worked rather than risk a duplicate.
+            finishPending(entry, note: "inserted (not verifiable)")
+            insertedUntil = Date().addingTimeInterval(2.5)
+            KeyboardEventLog.record("inserted, field content not readable", detail: pendingSource)
+        case .notInserted:
+            nextAttemptAt = Date().addingTimeInterval(1.0)
+            if pendingAttempts == 1 || manual {
+                KeyboardEventLog.record("insert did not reach the field", detail: "attempt " + String(pendingAttempts))
+            }
+            if pendingAttempts >= 3 || manual {
+                transientMessage = ("Result ready · tap Insert", Date().addingTimeInterval(30))
+            }
+        }
+        updateInsertButton()
+        refreshState(force: true)
+    }
+
+    private func finishPending(_ entry: HandoffEntry, note: String) {
+        markConsumed(entry.id)
+        pendingResult = nil
+        pendingAttempts = 0
+        awaitingResultUntil = .distantPast
+        seenProcessing = false
+    }
+
+    @objc private func insertButtonTapped() {
+        if let pending = pendingResult {
+            attemptInsert(pending, manual: true)
+            return
+        }
+        insertLast()
+    }
+
+    private func updateInsertButton() {
+        let show = pendingResult != nil && pendingAttempts >= 1
+        insertButton.isHidden = !show
     }
 
     private func insertLast() {
-        if let entry = store.latest() ?? (hasFullAccess ? PasteboardHandoff.read() : nil) {
-            insert(entry.text)
+        let candidate = pendingResult ?? availableResults().first?.entry
+        if let entry = candidate {
+            pendingResult = entry
+            let outcome = insert(entry.text)
             markConsumed(entry.id)
-            flash("Inserted last dictation", seconds: 2)
+            pendingResult = nil
+            updateInsertButton()
+            flash(outcome == .notInserted ? "Couldn't insert here. Copy it in Flow Dictate." : "Inserted last dictation", seconds: 3)
+            KeyboardEventLog.record("insert last", detail: String(describing: outcome))
         } else if hasFullAccess, let text = UIPasteboard.general.string, !text.isEmpty {
             insert(text)
             flash("Inserted from clipboard", seconds: 2)
         } else {
-            flash(hasFullAccess ? "Nothing to insert yet" : "Turn on Full Access to insert from the clipboard", seconds: 3)
+            flash(store.isShared ? "Nothing to insert yet" : "No shared storage: copy the result in Flow Dictate", seconds: 3)
         }
     }
 
@@ -200,12 +316,23 @@ final class KeyboardViewController: UIInputViewController {
         UserDefaults.standard.set(Array(ids.suffix(50)), forKey: Self.consumedKey)
     }
 
-    private func insert(_ text: String) {
-        if let before = textDocumentProxy.documentContextBeforeInput, let last = before.last,
-           !last.isWhitespace, !text.hasPrefix(" ") {
-            textDocumentProxy.insertText(" ")
+    private enum InsertOutcome { case confirmed, unverified, notInserted }
+
+    /// Inserts the text (with a leading space if needed) and checks the field content afterwards.
+    @discardableResult
+    private func insert(_ text: String) -> InsertOutcome {
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput
+        var toInsert = text
+        if let before, let last = before.last, !last.isWhitespace, !text.hasPrefix(" ") {
+            toInsert = " " + text
         }
-        textDocumentProxy.insertText(text)
+        proxy.insertText(toInsert)
+        guard let after = proxy.documentContextBeforeInput else { return .unverified }
+        if let before, after == before { return .notInserted }
+        let tail = String(text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(12))
+        if tail.isEmpty { return .unverified }
+        return after.contains(tail) ? .confirmed : .notInserted
     }
 
     // MARK: - State display
@@ -304,6 +431,17 @@ final class KeyboardViewController: UIInputViewController {
         lines.append(DiagLine(label: "Darwin ping round trip", value: rtt.map { $0 + " (" + (age ?? "") + ")" } ?? "no answer yet (session not running, or notifications blocked)",
                               status: rtt == nil ? .warn : .ok))
         lines.append(DiagLine(label: "Host app", value: AppOpener.hostBundleID(from: self) ?? "not readable (iOS 26.4+ hides it)"))
+        let results = store.recent()
+        if let latest = results.first {
+            lines.append(DiagLine(label: "Latest result in shared store", value: Diagnostics.format(latest.age) + " ago, " + String(latest.text.count) + " chars"
+                                  + (isConsumed(latest.id) ? ", inserted" : ", NOT inserted")))
+        } else {
+            lines.append(DiagLine(label: "Latest result in shared store", value: store.isShared ? "none" : "no shared container", status: .warn))
+        }
+        if hasFullAccess {
+            lines.append(DiagLine(label: "Clipboard", value: PasteboardHandoff.hasMarker ? "has a Flow Dictate result" : "no Flow Dictate result"))
+        }
+        for e in KeyboardEventLog.recent(limit: 6) { lines.append(DiagLine(label: "Keyboard event", value: e)) }
         return lines
     }
 
@@ -389,7 +527,8 @@ final class KeyboardViewController: UIInputViewController {
         extras.axis = .horizontal
         extras.distribution = .fillEqually
         extras.spacing = 6
-        let insert = makeKey(title: "Insert last", color: Self.specialKeyColor, font: .systemFont(ofSize: 14))
+        let hasResult = pendingResult != nil || !availableResults().isEmpty
+        let insert = makeKey(title: hasResult ? "Insert last result" : "Insert last result (none)", color: Self.specialKeyColor, font: .systemFont(ofSize: 14))
         insert.addAction(UIAction { [weak self] _ in self?.hideMenu(); self?.insertLast() }, for: .touchUpInside)
         extras.addArrangedSubview(insert)
         if effectiveState == .ready {
@@ -684,7 +823,20 @@ final class KeyboardViewController: UIInputViewController {
         micCircle.addSubview(micIcon)
         micCircle.addSubview(micSpinner)
 
-        for v in [menuButton, statusLabel, micButton] as [UIView] {
+        var insertConfig = UIButton.Configuration.filled()
+        insertConfig.title = "Insert"
+        insertConfig.image = UIImage(systemName: "text.insert")
+        insertConfig.imagePadding = 4
+        insertConfig.baseBackgroundColor = .systemBlue
+        insertConfig.baseForegroundColor = .white
+        insertConfig.cornerStyle = .capsule
+        insertButton.configuration = insertConfig
+        insertButton.accessibilityLabel = "Insert dictation result"
+        insertButton.accessibilityIdentifier = "insertResultButton"
+        insertButton.isHidden = true
+        insertButton.addTarget(self, action: #selector(insertButtonTapped), for: .touchUpInside)
+
+        for v in [menuButton, statusLabel, insertButton, micButton] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(v)
         }
@@ -728,8 +880,12 @@ final class KeyboardViewController: UIInputViewController {
             micSpinner.centerXAnchor.constraint(equalTo: micCircle.centerXAnchor),
             micSpinner.centerYAnchor.constraint(equalTo: micCircle.centerYAnchor),
 
-            statusLabel.leadingAnchor.constraint(equalTo: menuButton.trailingAnchor, constant: 4),
-            statusLabel.trailingAnchor.constraint(equalTo: micButton.leadingAnchor, constant: -4),
+            insertButton.trailingAnchor.constraint(equalTo: micButton.leadingAnchor, constant: -2),
+            insertButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            insertButton.heightAnchor.constraint(equalToConstant: 36),
+
+            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: menuButton.trailingAnchor, constant: 4),
+            statusLabel.trailingAnchor.constraint(equalTo: insertButton.leadingAnchor, constant: -4),
             statusLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
             keysStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),

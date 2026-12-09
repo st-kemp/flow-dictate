@@ -57,7 +57,7 @@ struct OnboardLLMEngine: CleanupEngine {
                 cached = cached && out.prefixWasCached
                 if out.timedOut { reasons.append("timeout"); pieces.append(chunk); continue }
                 let cleaned = OutputGuard.cleanOutput(out.text)
-                switch OutputGuard.check(raw: request.raw, output: cleaned, rules: chunk) {
+                switch OutputGuard.checkWording(raw: request.raw, output: cleaned, rules: chunk) {
                 case .rejected(let why):
                     reasons.append(why); pieces.append(chunk)
                 case .ok:

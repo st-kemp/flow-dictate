@@ -34,6 +34,8 @@ final class DictationController: ObservableObject {
     @Published private(set) var lastCleanupSeconds: Double = 0
     @Published private(set) var lastEngine = "rules"
     @Published private(set) var lastEngineRuns: [EngineRun] = []
+    /// Where the last result went (shared store / clipboard) and from which app state, for Diagnostics.
+    private var lastHandoffReport = "none yet"
     /// llama.cpp runner state for Diagnostics (refreshed after each dictation and by refreshLlamaStatus()).
     @Published private(set) var llamaStatus: (loaded: String, lastRun: String) = ("not loaded", "none yet")
 
@@ -270,7 +272,15 @@ final class DictationController: ObservableObject {
             errorMessage = "Didn't catch anything. Try again."
         } else if deliversResults {
             let id = store.save(result.text)
+            let pbBefore = UIPasteboard.general.changeCount
             PasteboardHandoff.write(text: result.text, id: id)
+            let pbChanged = UIPasteboard.general.changeCount != pbBefore
+            let appState = UIApplication.shared.applicationState
+            lastHandoffReport = "shared container: " + (SharedContainer.resolved.isShared ? "yes" : "NO")
+                + ", result file: " + (store.resultFileWritten ? "written" : "NOT written")
+                + ", clipboard write: " + (pbChanged ? "changed the clipboard" : "did NOT change the clipboard")
+                + ", app " + (appState == .active ? "in foreground" : "in background")
+                + ", cleanup " + String(format: "%.1f s", lastCleanupSeconds) + " (" + result.engine + ")"
             HistoryStore.append(HistoryEntry(id: id, date: Date(), text: result.text, raw: raw,
                                              style: style.rawValue, usedAI: result.usedAI))
         }
@@ -361,6 +371,9 @@ final class DictationController: ObservableObject {
         lines.append(DiagLine(label: "Model runtime", value: llamaStatus.loaded))
         lines.append(DiagLine(label: "Last model run", value: llamaStatus.lastRun))
         lines.append(DiagLine(label: "Speech engine", value: Prefs.string(Prefs.speechEngine, default: SpeechEngines.defaultID) + " / Whisper " + WhisperStore.shared.summary))
+        lines.append(DiagLine(label: "Last result hand-off", value: lastHandoffReport))
+        let events = KeyboardEventLog.recent(limit: 8)
+        lines.append(DiagLine(label: "Keyboard hand-off log", value: events.isEmpty ? "none (keyboard hasn't logged, or no shared container)" : events.joined(separator: " | ")))
         if let kb = SharedFiles.read("diag-keyboard.json") {
             let t = kb["time"] as? Double ?? 0
             lines.append(DiagLine(label: "Keyboard report", value: (kb["summary"] as? String ?? "?") + " (" + Diagnostics.format(Date().timeIntervalSince1970 - t) + " ago)"))
