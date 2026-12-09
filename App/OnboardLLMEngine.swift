@@ -48,9 +48,18 @@ struct OnboardLLMEngine: CleanupEngine {
         var usedModel = 0
         var tokensOut = 0, prefill = 0, generate = 0, load = 0
         var cached = true
+        // Overall budget for all chunks (review finding): a long dictation can't sit in "Cleaning up" for minutes. Chunks
+        // that don't fit keep the rules text, and the status line says so.
+        let budget = gpu ? 30.0 : 45.0
         for chunk in chunks {
             let words = PolishChunker.wordCount(chunk)
-            let timeout = Self.timeout(words: words, gpu: gpu)
+            let left = budget - Date().timeIntervalSince(start)
+            if left < 3 {
+                if !reasons.contains("budget") { reasons.append("budget") }
+                pieces.append(chunk)
+                continue
+            }
+            let timeout = min(Self.timeout(words: words, gpu: gpu), left)
             do {
                 let out = try await LlamaRunner.shared.generate(transcript: chunk, path: url.path, gpu: gpu,
                                                                 inputWords: words, timeout: timeout)

@@ -122,6 +122,8 @@ struct HandoffEntry: Equatable {
     let id: String
     let text: String
     let date: Date
+    /// Set when the cleanup fell back to the rules (e.g. the model ran out of time): shown on the keyboard after inserting.
+    var note: String = ""
 
     var age: TimeInterval { Date().timeIntervalSince(date) }
 }
@@ -152,9 +154,9 @@ struct HandoffStore {
     /// Writes the result to its own file (result-<id>.json). app.json is only the legacy copy: before v4.1 the
     /// heartbeat's read-modify-write of app.json could overwrite a result saved a moment earlier.
     @discardableResult
-    func save(_ text: String, id: String = UUID().uuidString) -> String {
+    func save(_ text: String, id: String = UUID().uuidString, note: String = "") -> String {
         let now = Date().timeIntervalSince1970
-        Self.lastResultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id])
+        Self.lastResultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id, "note": note])
         SharedFiles.prune(SharedFiles.resultPrefix, keep: 10)
         var d = SharedFiles.read(file) ?? [:]
         d["text"] = text
@@ -169,7 +171,7 @@ struct HandoffStore {
         var entries: [HandoffEntry] = []
         for d in SharedFiles.records(SharedFiles.resultPrefix) {
             if let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String, let t = d["date"] as? Double {
-                entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t)))
+                entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t), note: (d["note"] as? String) ?? ""))
             }
         }
         if let d = SharedFiles.read(file), let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String,

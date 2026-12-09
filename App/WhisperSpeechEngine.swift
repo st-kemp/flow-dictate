@@ -313,7 +313,18 @@ final class WhisperSpeechEngine: SpeechEngine {
         }
         #if canImport(WhisperKit)
         do {
-            let kit = try await WhisperStore.shared.kit(variant)
+            // Don't hold Stop hostage to a first-time download or a slow first load: wait briefly, then use the Apple Speech
+            // text (the model keeps downloading/loading in the background for next time).
+            let downloading: Bool = await MainActor.run {
+                if case .downloading = WhisperStore.shared.state(variant) { return true }
+                return false
+            }
+            let limit: Double = downloading ? 3 : 20
+            guard let kit = await readyKit(within: limit) else {
+                lastNote = "whisper model not ready after " + String(Int(limit)) + " s: Apple Speech used (it keeps preparing for next time)"
+                WhisperEngineLog.last = lastNote
+                return appleText
+            }
             let samples = WhisperAudio.normalize(audio)
             let options = DecodingOptions(verbose: false, task: .transcribe, language: "en", temperature: 0,
                                           usePrefillPrompt: true, skipSpecialTokens: true, withoutTimestamps: true,
@@ -341,6 +352,24 @@ final class WhisperSpeechEngine: SpeechEngine {
         #endif
     }
 
+    #if canImport(WhisperKit)
+    /// The Whisper pipeline, or nil if it isn't ready within the time limit (the load itself keeps going).
+    private func readyKit(within seconds: Double) async -> WhisperKit? {
+        let variant = self.variant
+        return await withCheckedContinuation { (cont: CheckedContinuation<WhisperKit?, Never>) in
+            let gate = OneShotGate()
+            Task {
+                let k = try? await WhisperStore.shared.kit(variant)
+                if gate.claim() { cont.resume(returning: k) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if gate.claim() { cont.resume(returning: nil) }
+            }
+        }
+    }
+    #endif
+
     func cancel() {
         live.cancel()
         _ = collector.take()
@@ -357,5 +386,18 @@ extension WhisperAudio {
     static func isHallucination(_ text: String) -> Bool {
         let t = text.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
         return ["thank you", "thanks for watching", "you", "bye", "[blank_audio]", "blank_audio", "(silence)", "silence"].contains(t)
+    }
+}
+
+
+/// First caller wins (used to race the Whisper load against a timer).
+final class OneShotGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var used = false
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if used { return false }
+        used = true
+        return true
     }
 }

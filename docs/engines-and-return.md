@@ -17,7 +17,7 @@
 - Pipeline (the eval's "hybrid + guard"): rules (TextCleaner), then Qwen2.5 with prompt v4 (FlowCleanup `LLMPromptV4`, generated from the
   evals' tools/cleanup_prompt.py by tools/gen_prompt.py) fed the rules output, chunked at ~110-150 words, then `OutputGuard.check(raw, llm, rules)`
   and `PolishValidator.correctionResidue`, per-chunk fallback to the rules text, then `PostPolish`.
-- Runtime (`LlamaRunner`, App/LlamaRunner.swift): llama.cpp via mattt/llama.swift 3.1.1 (exact), main app only. n_ctx 2048, n_batch 512,
+- Runtime (`LlamaRunner`, App/LlamaRunner.swift): llama.cpp via mattt/llama.swift 3.1.1 (exact), main app only. n_ctx 3072 (v4.1), n_batch 512,
   greedy, no repetition penalty, stop at <|im_end|> or min(1500, words x 2.5 + 80) tokens, deadline 8 s per chunk on Metal / 15 s on CPU.
   Metal (all layers) for in-app sessions while the app is on screen, CPU (n_gpu_layers 0, no KQV / op offload) otherwise; switching reloads the model.
   v4.1: a session started from the keyboard stays on the CPU for its whole life (LLMBackendPolicy), so the model loads once per session on the backend it dictates on and is kept warm (with its cached prompt prefix) until the session ends. Prompt v5 (n_ctx 3072) and guard v3 are used; rules-v5 adds spoken quotes/punctuation words and repeats.

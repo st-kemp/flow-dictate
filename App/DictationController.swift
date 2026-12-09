@@ -29,6 +29,8 @@ final class DictationController: ObservableObject {
     @Published private(set) var lastRaw = ""
     @Published private(set) var lastRulesText = ""
     @Published private(set) var lastAIStatus = ""
+    /// Non-empty when the model cleanup fell back to the rules for all or part of the text (shown in the app and on the keyboard).
+    @Published private(set) var lastFallbackNote = ""
     @Published private(set) var lastStyle = StyleStore.current
     @Published private(set) var lastSpeechSeconds: Double = 0
     @Published private(set) var lastCleanupSeconds: Double = 0
@@ -153,6 +155,14 @@ final class DictationController: ObservableObject {
         }
     }
 
+    /// A short, plain note when the on-device model's output wasn't used (all or some parts), nil text otherwise.
+    static func fallbackNote(for status: String) -> String {
+        let low = status.lowercased()
+        guard low.contains("rules used") || low.contains("rules for the rest") else { return "" }
+        if low.contains("timeout") || low.contains("budget") { return "basic cleanup (model ran out of time)" }
+        return "basic cleanup (model output not used)"
+    }
+
     func toggle() {
         if phase == .idle { OnboardLLMEngine.keyboardSession = false }
         Task {
@@ -201,7 +211,7 @@ final class DictationController: ObservableObject {
         }
         errorMessage = nil
         liveText = ""; finalText = ""
-        lastRaw = ""; lastRulesText = ""; lastAIStatus = ""; lastAudioFile = nil
+        lastRaw = ""; lastRulesText = ""; lastAIStatus = ""; lastFallbackNote = ""; lastAudioFile = nil
         guard speechEngine.begin(config) else {
             errorMessage = "Speech recognition is unavailable right now."
             return
@@ -271,10 +281,11 @@ final class DictationController: ObservableObject {
         usedAIPolish = result.usedAI
         lastRulesText = result.rulesText
         lastAIStatus = result.aiStatus
+        lastFallbackNote = Self.fallbackNote(for: result.aiStatus)
         if result.text.isEmpty {
             errorMessage = "Didn't catch anything. Try again."
         } else if deliversResults {
-            let id = store.save(result.text)
+            let id = store.save(result.text, note: lastFallbackNote)
             let pbBefore = UIPasteboard.general.changeCount
             PasteboardHandoff.write(text: result.text, id: id)
             let pbChanged = UIPasteboard.general.changeCount != pbBefore

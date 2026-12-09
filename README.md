@@ -10,7 +10,7 @@ Built without a Mac: the Xcode project is generated and compiled on free GitHub 
 App/                      SwiftUI containing app "Flow Dictate" (iOS 17+)
   DictationController     AVAudioSession + AVAudioEngine + SFSpeechRecognizer (on-device when supported),
                           live text, auto-restarts recognition segments, keeps running in background
-  TextPipeline            raw transcript -> on-device model (main cleaner) -> fallback to rules
+  TextPipeline            raw transcript -> rules -> on-device model (default: Qwen2.5 1.5B via llama.cpp, OnboardLLMEngine; Apple Foundation Models optional) -> guard -> fallback to rules
   LLMPolisher             Apple Foundation Models (#if canImport + #available(iOS 26)), guided generation,
                           8-25 s timeout, output validated (no new facts, no chat replies), else rules
   CleanupLabView          "Test cleanup" screen: raw vs rules vs Apple Intelligence
@@ -79,7 +79,7 @@ iOS has no public API to jump back to the previous app. After stopping in the ap
 - Evaluate **WhisperKit** (on-device Whisper via Core ML) and **Cohere Transcribe 2 Nano** for accuracy, latency and battery vs Apple Speech; pluggable `Transcriber` protocol.
 - Better LLM cleanup: user dictionary / names, per-app tone (email vs chat), optional user-supplied API key.
 - Personal vocabulary (`contextualStrings`), more languages, app icon, haptics, history list.
-- Keyboard: QWERTY layout, waveform while listening.
+- Keyboard: QWERTY layout, waveform while listening (done).
 
 ## Development
 

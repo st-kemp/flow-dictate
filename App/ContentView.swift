@@ -62,7 +62,9 @@ struct ContentView: View {
         case .processing: return "Cleaning up…"
         case .idle, .ready:
             if dictation.finalText.isEmpty { return dictation.phase == .ready ? "Session active · tap Dictate on the keyboard" : "Ready" }
-            return dictation.usedAIPolish ? "Cleaned up with Apple Intelligence" : "Cleaned up"
+            if !dictation.lastFallbackNote.isEmpty { return "Cleaned up: " + dictation.lastFallbackNote }
+            if dictation.usedAIPolish { return dictation.lastEngine == "apple-fm" ? "Cleaned up with Apple Intelligence" : "Cleaned up with the on-device model" }
+            return "Cleaned up"
         }
     }
 

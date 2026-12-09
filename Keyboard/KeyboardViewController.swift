@@ -247,11 +247,13 @@ final class KeyboardViewController: UIInputViewController {
         case .confirmed:
             finishPending(entry, note: "inserted")
             insertedUntil = Date().addingTimeInterval(2.5)
+            if !entry.note.isEmpty { transientMessage = ("Inserted · " + entry.note, Date().addingTimeInterval(6)) }
             KeyboardEventLog.record("inserted", detail: pendingSource + (manual ? ", manual" : ", attempt " + String(pendingAttempts)))
         case .unverified:
             // Some text fields don't report their content; assume it worked rather than risk a duplicate.
             finishPending(entry, note: "inserted (not verifiable)")
             insertedUntil = Date().addingTimeInterval(2.5)
+            if !entry.note.isEmpty { transientMessage = ("Inserted · " + entry.note, Date().addingTimeInterval(6)) }
             KeyboardEventLog.record("inserted, field content not readable", detail: pendingSource)
         case .notInserted:
             nextAttemptAt = Date().addingTimeInterval(1.0)
@@ -324,7 +326,7 @@ final class KeyboardViewController: UIInputViewController {
         let proxy = textDocumentProxy
         let before = proxy.documentContextBeforeInput
         var toInsert = text
-        if let before, let last = before.last, !last.isWhitespace, !text.hasPrefix(" ") {
+        if let before, let last = before.last, !last.isWhitespace, !text.hasPrefix(" "), !text.hasPrefix("\n"), !text.hasPrefix("- ") {
             toInsert = " " + text
         }
         proxy.insertText(toInsert)
@@ -332,7 +334,9 @@ final class KeyboardViewController: UIInputViewController {
         if let before, after == before { return .notInserted }
         let tail = String(text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(12))
         if tail.isEmpty { return .unverified }
-        return after.contains(tail) ? .confirmed : .notInserted
+        // The context window can be truncated or rewritten (autocorrect, web views): a changed field with the tail
+        // not found is trusted rather than inserted again (duplicates were worse than a missed verification).
+        return after.contains(tail) ? .confirmed : .unverified
     }
 
     // MARK: - State display

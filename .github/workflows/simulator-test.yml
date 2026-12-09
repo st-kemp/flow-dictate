@@ -100,9 +100,7 @@ jobs:
           cp "$CLIPS"/*.wav "$C/Documents/selftest/"
 
       - name: Run UI tests (keyboard, dictation, speech self-test)
-        continue-on-error: true
         run: |
-          set -o pipefail
           export TEST_RUNNER_SCREENSHOT_DIR="$GITHUB_WORKSPACE/$OUT/screens"
           export TEST_RUNNER_CLIPS_DIR="$CLIPS"
           export TEST_RUNNER_RESULTS_PATH="$GITHUB_WORKSPACE/$OUT/speech-results.json"
@@ -111,8 +109,10 @@ jobs:
             -destination "id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/DD" \
             -resultBundlePath "$RUNNER_TEMP/UITests.xcresult" \
-            CODE_SIGNING_ALLOWED=NO \
-            | tee "$OUT/uitest.log" | grep -E 'Test Case|error|FLOWTEST|passed|failed' || true
+            CODE_SIGNING_ALLOWED=NO > "$OUT/uitest.log" 2>&1 && STATUS=0 || STATUS=$?
+          grep -E 'Test Case|error|FLOWTEST|passed|failed' "$OUT/uitest.log" | tail -120 || true
+          echo "xcodebuild test exit status: $STATUS"
+          exit $STATUS
 
       - name: Collect results
         if: always()
