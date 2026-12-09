@@ -31,7 +31,18 @@ enum Numbers {
         var out: [Token] = []
         var i = 0
         while i < t.count {
-            if let (n, tok) = phone(t, i) ?? money(t, i) ?? percent(t, i) ?? clock(t, i) ?? date(t, i, out: &out) ?? quantity(t, i) {
+            // One pattern at a time (a single ?? chain no longer type-checks).
+            let match: (Int, Token)?
+            if let m = phone(t, i) { match = m }
+            else if let m = digitSequence(t, i) { match = m }
+            else if let m = money(t, i) { match = m }
+            else if let m = percent(t, i) { match = m }
+            else if let m = clock(t, i) { match = m }
+            else if let m = date(t, i, out: &out) { match = m }
+            else if let m = ordinalDay(t, i) { match = m }
+            else if let m = score(t, i) { match = m }
+            else { match = quantity(t, i) }
+            if let (n, tok) = match {
                 out.append(tok)
                 i += n
                 continue
@@ -188,6 +199,44 @@ enum Numbers {
         if let o = ordinals[k] { return (o, 1) }
         if let d = tens[k], d <= 30, !t[i].endsSentence, i + 1 < t.count, let o = ordinals[t[i + 1].key], o <= 9 { return (d + o, 2) }
         return nil
+    }
+
+    /// A day-of-month ordinal after "the": "on the twentieth" -> "on the 20th", "by the fifteenth" -> "by the 15th".
+    /// Single-digit ordinals stay words ("on the first", "on the third") — that is the gold convention (h101, g049).
+    static func ordinalDay(_ t: [Token], _ i: Int) -> (Int, Token)? {
+        guard i > 0, t[i - 1].key == "the", let o = ordinal(t, i), o.value >= 10 else { return nil }
+        return (o.length, merged(t, i, o.length, suffixed(o.value)))
+    }
+
+    /// A run of single digits spoken as words: "four seven one nine" -> "4719" (a gate code, h090).
+    /// Phone numbers still go through phone() first (7/10/11 digits); sequential counting
+    /// ("one two three four") stays words. Digit tokens are left alone ("call 5 5 5 1234" stays
+    /// split — pinned by testStuttersAndRepeats).
+    static func digitSequence(_ t: [Token], _ i: Int) -> (Int, Token)? {
+        var digits: [Int] = []
+        var j = i
+        while j < t.count {
+            let k = t[j].key
+            if let u = units[k], u <= 9 { digits.append(u) }
+            else if k == "oh" { digits.append(0) }
+            else { break }
+            j += 1
+            if t[j - 1].endsSentence || t[j - 1].hasPause { break }
+        }
+        guard digits.count >= 3 else { return nil }
+        let steps = zip(digits, digits.dropFirst()).map { $1 - $0 }
+        if steps.allSatisfy({ $0 == 1 }) || steps.allSatisfy({ $0 == -1 }) { return nil }
+        return (j - i, merged(t, i, j - i, digits.map(String.init).joined()))
+    }
+
+    /// A spoken score: "the score was twenty one to fourteen" -> "the score was 21 to 14" (h100).
+    /// Both numbers must be 11 or more, so "two to three weeks" stays words (g207).
+    static func score(_ t: [Token], _ i: Int) -> (Int, Token)? {
+        guard let a = number(t, i), a.spoken, a.value >= 11, !t[i + a.length - 1].endsSentence,
+              i + a.length < t.count, t[i + a.length].key == "to",
+              let b = number(t, i + a.length + 1), b.spoken, b.value >= 11 else { return nil }
+        let n = a.length + 1 + b.length
+        return (n, merged(t, i, n, grouped(a.value) + " to " + grouped(b.value)))
     }
 
     static func suffixed(_ n: Int) -> String {

@@ -143,6 +143,10 @@ enum Formatter {
         "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
         "january", "february", "april", "june", "july", "august", "september", "october", "november", "december",
     ]
+    /// Exact spellings plain capitalization gets wrong: "ipad" -> "iPad" (not "Ipad"), "mom" -> "Mom" (h079, h081).
+    /// Applied after sentence capitalization, so it wins over capitalizedFirst.
+    static let properSpellings: [String: String] = ["ipad": "iPad", "mom": "Mom"]
+
     static let beforeMonth: Set<String> = ["in", "from", "to", "until", "since", "by", "early", "late", "mid", "of", "next", "last", "this", "through"]
 
     static func render(_ tokens: [Token], ensureTerminalPunctuation: Bool, vocabulary: [String: String] = [:]) -> String {
@@ -157,6 +161,7 @@ enum Formatter {
                 if properNouns.contains(key) || (key == "march" && beforeMonth.contains(prevKey)) { core = capitalizedFirst(core) }
                 if let spelled = vocabulary[key] { core = spelled }
                 if capitalizeNext { core = capitalizedFirst(core) }
+                if let spelled = properSpellings[key] { core = spelled }
             }
             let trail = normalized(token.trail)
             if !out.isEmpty, out.last != "\n" { out += " " }

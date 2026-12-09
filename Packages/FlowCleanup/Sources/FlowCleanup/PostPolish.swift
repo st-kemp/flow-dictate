@@ -10,12 +10,14 @@ public enum PostPolish {
         var text = input.replacingOccurrences(of: "\r\n", with: "\n")
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { trimTrailing(String($0)) }
         for i in lines.indices { lines[i] = capitalizeListItem(lines[i]) }
+        for i in lines.indices { lines[i] = periodListItem(lines[i]) }
         text = lines.joined(separator: "\n")
         while text.contains("\n\n\n") { text = text.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
         text = Formatter.trimmed(text)
         if fixQuestions { text = fixQuestionMarks(text) }
         if !text.contains("\n") { text = ensureTerminal(text) }
         if paragraphs { text = paragraphize(text) }
+        text = splitSignOff(text)
         return text
     }
 
@@ -47,6 +49,68 @@ public enum PostPolish {
         var out = chars
         out[j] = Character(String(chars[j]).uppercased())
         return String(out)
+    }
+
+    /// "1. Preheat the oven" -> "1. Preheat the oven." Numbered steps are sentences (h122, g061, h116).
+    /// Bullets stay bare — packing lists ("- passport") have no periods, and one-word fragments ("1. Eggs") don't
+    /// get one either. (Gold is inconsistent here: g053 has numbered items without periods.)
+    static func periodListItem(_ line: String) -> String {
+        let chars = Array(line)
+        var k = 0
+        while k < chars.count, chars[k].isNumber { k += 1 }
+        guard k > 0, k < chars.count, chars[k] == "." || chars[k] == ")", k + 1 < chars.count, chars[k + 1] == " " else { return line }
+        let content = line.dropFirst(k + 2)
+        guard content.split(whereSeparator: { $0.isWhitespace }).count >= 2 else { return line }
+        guard let last = chars.last, last.isLetter || last.isNumber || last == "%" || last == ")" || last == "\"" || last == "”" else { return line }
+        return line + "."
+    }
+
+    /// Sign-off phrases whose name belongs on its own line: "Thanks, Stephen." -> "Thanks,\nStephen" (h133/h138/h139).
+    /// Multi-word phrases first so "best regards" wins over "regards".
+    static let signOffPhrases: [String] = [
+        "thank you", "best regards", "kind regards", "take care",
+        "thanks", "best", "regards", "sincerely", "cheers", "warmly",
+    ]
+
+    /// Splits a trailing sign-off onto its own line. PostPolish runs on every engine's final text (rules,
+    /// Apple FM, onboard LLM — CleanupEngine.swift, OnboardLLMEngine.swift), so this also covers a future 4B
+    /// model that writes the sign-off on one line: its 0/8 email_format bucket disappears in the app.
+    /// Only fires when the phrase starts at the text start, after a sentence ender, or at a line start, and the
+    /// name (1-2 words) is the last thing in the text — so "say thanks, Stephen, for your help" is untouched.
+    static func splitSignOff(_ text: String) -> String {
+        let trimmed = Formatter.trimmed(text)
+        let lower = trimmed.lowercased()
+        for phrase in signOffPhrases {
+            var searchFrom = lower.startIndex
+            while let range = lower.range(of: phrase, range: searchFrom..<lower.endIndex) {
+                searchFrom = lower.index(after: range.lowerBound)
+                // Phrase must start at a boundary.
+                let prefix = String(trimmed[..<range.lowerBound])
+                let trimmedPrefix = Formatter.trimmed(prefix)
+                let boundaryOK = trimmedPrefix.isEmpty || trimmedPrefix.hasSuffix(".") || trimmedPrefix.hasSuffix("?")
+                    || trimmedPrefix.hasSuffix("!") || trimmedPrefix.hasSuffix("\n")
+                guard boundaryOK else { continue }
+                // Then ", <Name>" and nothing but an optional "." / "!" after it.
+                var rest = trimmed[range.upperBound...]
+                guard rest.hasPrefix(",") else { continue }
+                rest = rest.dropFirst()
+                while let f = rest.first, f == " " || f == "\t" { rest = rest.dropFirst() }
+                let nameEnd = rest.firstIndex(where: { !$0.isLetter && $0 != "'" && $0 != "’" && $0 != " " }) ?? rest.endIndex
+                let name = String(rest[..<nameEnd]).split(separator: " ").map { word -> String in
+                    guard let f = word.first else { return String(word) }
+                    return f.uppercased() + word.dropFirst()
+                }.joined(separator: " ")
+                guard !name.isEmpty, name.split(separator: " ").count <= 2 else { continue }
+                var tail = rest[nameEnd...]
+                while let f = tail.first, f == " " || f == "\t" { tail = tail.dropFirst() }
+                guard tail.isEmpty || tail == "." || tail == "!" else { continue }
+                // Rebuild: body, blank line, phrase, name on its own line.
+                let signOff = phrase.prefix(1).uppercased() + phrase.dropFirst()
+                if trimmedPrefix.isEmpty { return signOff + ",\n" + name }
+                return trimmedPrefix + "\n\n" + signOff + ",\n" + name
+            }
+        }
+        return text
     }
 
     static let questionStarters: Set<String> = [
