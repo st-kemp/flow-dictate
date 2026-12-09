@@ -4,3 +4,6 @@
 BUNDLE_ID_BASE = com.stephenkemp.flowdictate
 APP_GROUP_ID = group.$(BUNDLE_ID_BASE)
 URL_SCHEME = flowdictate
+
+// Set by CI to the short commit SHA (shown in the Test Lab export).
+FD_GIT_COMMIT = local

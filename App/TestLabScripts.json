@@ -1,0 +1,277 @@
+{
+  "version": 1,
+  "prompts": [
+    {
+      "id": "fillers-1",
+      "title": "Fillers",
+      "tags": [
+        "fillers"
+      ],
+      "script": "um so i was thinking uh we could move the call to next week you know if that works",
+      "expected": "So I was thinking we could move the call to next week, if that works.",
+      "benchId": "17"
+    },
+    {
+      "id": "fillers-2",
+      "title": "Fillers mid-sentence",
+      "tags": [
+        "fillers"
+      ],
+      "script": "i was um going to say er that the budget is ah fine",
+      "expected": "I was going to say that the budget is fine.",
+      "benchId": "21"
+    },
+    {
+      "id": "stutter-1",
+      "title": "Stutters",
+      "tags": [
+        "stutters"
+      ],
+      "script": "i i i want to to go to the the store",
+      "expected": "I want to go to the store.",
+      "benchId": "30"
+    },
+    {
+      "id": "stutter-2",
+      "title": "Repeated words",
+      "tags": [
+        "stutters"
+      ],
+      "script": "we we need to to talk about the the budget",
+      "expected": "We need to talk about the budget.",
+      "benchId": "34"
+    },
+    {
+      "id": "correct-day",
+      "title": "Correction: day",
+      "tags": [
+        "self-correction",
+        "day"
+      ],
+      "script": "let's meet on monday no wait make that tuesday at three",
+      "expected": "Let's meet on Tuesday at three.",
+      "benchId": "1"
+    },
+    {
+      "id": "correct-name",
+      "title": "Correction: name",
+      "tags": [
+        "self-correction",
+        "name"
+      ],
+      "script": "send the report to john actually make that mary",
+      "expected": "Send the report to Mary.",
+      "benchId": "2"
+    },
+    {
+      "id": "correct-number",
+      "title": "Correction: number",
+      "tags": [
+        "self-correction",
+        "number",
+        "money"
+      ],
+      "script": "the price is 49 dollars no wait 59 dollars",
+      "expected": "The price is 59 dollars.",
+      "benchId": "12"
+    },
+    {
+      "id": "correct-time",
+      "title": "Correction: time",
+      "tags": [
+        "self-correction",
+        "time"
+      ],
+      "script": "the call is at two thirty no wait three thirty tomorrow",
+      "expected": "The call is at 3:30 tomorrow.",
+      "benchId": null
+    },
+    {
+      "id": "correct-email",
+      "title": "Correction: email",
+      "tags": [
+        "self-correction",
+        "email"
+      ],
+      "script": "email it to mike at gmail dot com no wait mike at outlook dot com",
+      "expected": "Email it to mike@outlook.com.",
+      "benchId": null
+    },
+    {
+      "id": "scratch-1",
+      "title": "Scratch that",
+      "tags": [
+        "scratch-that"
+      ],
+      "script": "call dave scratch that call sarah and tell her the files are ready",
+      "expected": "Call Sarah and tell her the files are ready.",
+      "benchId": "7"
+    },
+    {
+      "id": "scratch-2",
+      "title": "Scratch that (end)",
+      "tags": [
+        "scratch-that"
+      ],
+      "script": "thanks for the update i'll review it tomorrow scratch that",
+      "expected": "Thanks for the update.",
+      "benchId": "11"
+    },
+    {
+      "id": "punct-1",
+      "title": "Spoken punctuation",
+      "tags": [
+        "spoken-punctuation"
+      ],
+      "script": "dear team comma thanks for your hard work period see you monday",
+      "expected": "Dear team, thanks for your hard work. See you Monday.",
+      "benchId": "37"
+    },
+    {
+      "id": "punct-para",
+      "title": "New paragraph",
+      "tags": [
+        "spoken-punctuation",
+        "new-paragraph"
+      ],
+      "script": "thanks for coming out last night period it was great to see everyone new paragraph let's do it again next month question mark",
+      "expected": "Thanks for coming out last night. It was great to see everyone.\n\nLet's do it again next month?",
+      "benchId": null
+    },
+    {
+      "id": "numbers-1",
+      "title": "Time and date",
+      "tags": [
+        "numbers",
+        "dates",
+        "time"
+      ],
+      "script": "the meeting is at three thirty pm on december twelfth",
+      "expected": "The meeting is at 3:30 pm on December 12th.",
+      "benchId": "45"
+    },
+    {
+      "id": "money-1",
+      "title": "Money",
+      "tags": [
+        "numbers",
+        "money"
+      ],
+      "script": "it costs twenty five dollars",
+      "expected": "It costs $25.",
+      "benchId": "46"
+    },
+    {
+      "id": "email-addr",
+      "title": "Email address",
+      "tags": [
+        "email"
+      ],
+      "script": "my email is john dot smith at gmail dot com",
+      "expected": "My email is john.smith@gmail.com.",
+      "benchId": "42"
+    },
+    {
+      "id": "list-implicit",
+      "title": "List: first, second, third",
+      "tags": [
+        "list",
+        "implicit-list"
+      ],
+      "script": "for the launch we need three things first finalize the pricing page second get legal to approve the terms of service and third schedule the announcement email for monday morning also don't forget to tell support about the new plans",
+      "expected": "For the launch we need three things:\n1. Finalize the pricing page\n2. Get legal to approve the terms of service\n3. Schedule the announcement email for Monday morning\n\nAlso, don't forget to tell support about the new plans.",
+      "benchId": "53"
+    },
+    {
+      "id": "list-bullets",
+      "title": "List: bullet point",
+      "tags": [
+        "list",
+        "explicit-list"
+      ],
+      "script": "things to pack for the trip bullet point passport and boarding pass bullet point phone charger and a portable battery bullet point sunscreen and sunglasses bullet point two pairs of comfortable shoes bullet point the book i'm halfway through bullet point snacks for the flight",
+      "expected": "Things to pack for the trip:\n- Passport and boarding pass\n- Phone charger and a portable battery\n- Sunscreen and sunglasses\n- Two pairs of comfortable shoes\n- The book I'm halfway through\n- Snacks for the flight",
+      "benchId": "52"
+    },
+    {
+      "id": "list-numbered",
+      "title": "Numbered steps",
+      "tags": [
+        "list",
+        "numbered"
+      ],
+      "script": "here's how to reset the router number one unplug the power cable from the back number two wait thirty seconds number three plug it back in number four wait until the light turns solid green number five reconnect your devices to the wifi",
+      "expected": "Here's how to reset the router:\n1. Unplug the power cable from the back.\n2. Wait thirty seconds.\n3. Plug it back in.\n4. Wait until the light turns solid green.\n5. Reconnect your devices to the Wi-Fi.",
+      "benchId": "54"
+    },
+    {
+      "id": "long-1",
+      "title": "Long message (paragraphs)",
+      "tags": [
+        "long",
+        "paragraphs"
+      ],
+      "script": "so the main thing from today's meeting is that we're moving the launch from march to april because the design team needs more time to finish the onboarding flow and we also found a bug in the payment screen that could affect refunds the engineering team thinks they can fix it in about two weeks but they want to run a full round of testing afterwards which adds another week on top of that on the marketing side we don't need to change much but we will have to push back the press release and the email campaign by a month i talked to jessica and she's fine with that as long as we lock the new date by the end of this week so my plan is to send out a revised timeline tomorrow morning and then set up a short call on thursday to confirm everyone is on board",
+      "expected": "The main thing from today's meeting is that we're moving the launch from March to April. The design team needs more time to finish the onboarding flow, and we also found a bug in the payment screen that could affect refunds. Engineering thinks they can fix it in about two weeks, but they want to run a full round of testing afterwards, which adds another week.\n\nOn the marketing side we don't need to change much, but we'll have to push back the press release and the email campaign by a month. I talked to Jessica and she's fine with that as long as we lock the new date by the end of this week.\n\nMy plan is to send out a revised timeline tomorrow morning and then set up a short call on Thursday to confirm everyone is on board.",
+      "benchId": "50"
+    },
+    {
+      "id": "long-2",
+      "title": "Long message (paragraphs)",
+      "tags": [
+        "long",
+        "paragraphs"
+      ],
+      "script": "i've been thinking a lot about whether to take the new job and honestly i keep going back and forth on it the pay is better and the team seems great but i'd have to move and i really like the people i work with now and i don't know if i'm ready to start over on the other hand i'm not learning that much where i am anymore and i know that if i don't try something new now i might regret it later my wife thinks i should take it but she also says it's my decision so i'm going to sleep on it and call them back tomorrow",
+      "expected": "I've been thinking a lot about whether to take the new job, and honestly I keep going back and forth. The pay is better and the team seems great, but I'd have to move. I really like the people I work with now, and I don't know if I'm ready to start over.\n\nOn the other hand, I'm not learning that much where I am anymore, and I know that if I don't try something new now, I might regret it later.\n\nMy wife thinks I should take it, but she also says it's my decision. So I'm going to sleep on it and call them back tomorrow.",
+      "benchId": "59"
+    },
+    {
+      "id": "long-3",
+      "title": "Long message with a correction",
+      "tags": [
+        "long",
+        "paragraphs",
+        "self-correction"
+      ],
+      "script": "hey so i'm thinking about dinner on saturday um maybe we could try that new italian place downtown or actually no let's do the thai place on fifth street you liked it last time i can make a reservation for seven no wait seven thirty because i have to finish up some work before then also is it okay if my sister comes she's in town for the weekend so that would be four people not three let me know and i'll book it tonight",
+      "expected": "Hey, I'm thinking about dinner on Saturday. Let's do the Thai place on Fifth Street, you liked it last time. I can make a reservation for 7:30 because I have to finish up some work before then. Also, is it okay if my sister comes? She's in town for the weekend, so that would be four people, not three. Let me know and I'll book it tonight.",
+      "benchId": "57"
+    },
+    {
+      "id": "email-full",
+      "title": "Email with greeting and sign-off",
+      "tags": [
+        "long",
+        "email",
+        "greeting",
+        "sign-off"
+      ],
+      "script": "hey mike um just wanted to follow up on the invoice from last month i sent it over on the third and i haven't heard anything back uh so i wanted to make sure it didn't get lost in your inbox no wait actually i think i sent it to the old address so let me resend it today and if you could confirm you got it that would be great also can you let me know when i should expect payment because we have a couple of vendor bills coming due at the end of the month thanks so much talk soon stephen",
+      "expected": "Hey Mike,\n\nJust wanted to follow up on the invoice from last month. I sent it over on the third and haven't heard anything back. I think I sent it to the old address, so I'll resend it today. If you could confirm you got it, that would be great.\n\nAlso, can you let me know when I should expect payment? We have a couple of vendor bills coming due at the end of the month.\n\nThanks so much, talk soon.\nStephen",
+      "benchId": "49"
+    },
+    {
+      "id": "casual-1",
+      "title": "Short casual text",
+      "tags": [
+        "casual",
+        "short"
+      ],
+      "script": "hey are you still coming tonight",
+      "expected": "Hey, are you still coming tonight?",
+      "benchId": null
+    },
+    {
+      "id": "casual-2",
+      "title": "Short casual text",
+      "tags": [
+        "casual",
+        "short"
+      ],
+      "script": "yeah that works see you at seven",
+      "expected": "Yeah, that works. See you at 7.",
+      "benchId": null
+    }
+  ]
+}

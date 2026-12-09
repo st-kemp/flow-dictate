@@ -9,18 +9,22 @@ import FoundationModels
 @available(iOS 26.0, *)
 @Generable
 struct CleanedDictation {
-    @Guide(description: "Only the cleaned-up dictation text, ready to paste. No labels, quotes or commentary.")
+    @Guide(description: "The whole cleaned-up dictation, every sentence kept, ready to paste. Never a summary. No labels, quotes or commentary.")
     var text: String
 }
 #endif
 
 /// Main cleanup on iOS 26 with Apple Intelligence: Apple's on-device Foundation Model rewrites the RAW transcript
-/// (fillers, self-corrections, punctuation, paragraphs, lists). Returns no text whenever the model is missing,
-/// slow, errors, or its output fails PolishValidator; the caller then uses the rule-based cleanup.
+/// (fillers, self-corrections, punctuation, paragraphs, lists, tone).
+///
+/// Long dictation is split into paragraph-sized pieces (PolishChunker, ~130 words) and each piece is edited on its
+/// own, in a fresh session, so the small model edits instead of summarizing and never fills its context window.
+/// Every piece's output is checked against the rule-based cleanup of the same piece (PolishValidator); a piece that
+/// fails, errors or times out uses the rules instead. Returns no text when no piece could use the model.
 enum LLMPolisher {
     struct Result {
         let text: String?
-        /// Short human-readable status for the Test cleanup screen.
+        /// Short human-readable status for the result screen and the Test cleanup screen.
         let status: String
     }
 
@@ -45,59 +49,112 @@ enum LLMPolisher {
         return "Needs iOS 26 with Apple Intelligence turned on. Rule-based cleanup is used otherwise."
     }
 
-    /// Time allowed for one cleanup: longer dictation takes longer to rewrite.
+    /// Time allowed for one piece: longer pieces take longer to rewrite.
     static func timeout(for raw: String) -> Double {
-        let words = Double(raw.split(whereSeparator: { $0.isWhitespace }).count)
-        return min(25, 8 + words * 0.05)
+        let words = Double(PolishChunker.wordCount(raw))
+        return min(25, 8 + words * 0.08)
     }
 
-    static func polish(raw: String, spokenCommands: Bool = true) async -> Result {
+    static func polish(raw: String, spokenCommands: Bool = true, style: WritingStyle = StyleStore.current) async -> Result {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             guard isAvailable else { return Result(text: nil, status: availabilityDescription) }
-            let seconds = timeout(for: raw)
-            let outcome: Outcome = await withTaskGroup(of: Outcome.self) { group in
-                group.addTask { await runModel(raw, spokenCommands: spokenCommands) }
-                group.addTask {
-                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                    return .timedOut
+            let chunks = PolishChunker.chunks(raw)
+            guard !chunks.isEmpty else { return Result(text: nil, status: "Nothing to clean.") }
+
+            var outputs: [String] = []
+            var aiParts = 0
+            var problems: [String] = []
+            var notes: [String] = []
+            for (index, chunk) in chunks.enumerated() {
+                let piece = await polishPiece(chunk, spokenCommands: spokenCommands, style: style,
+                                              part: index + 1, of: chunks.count, depth: 0)
+                if let text = piece.text {
+                    outputs.append(text)
+                    aiParts += 1
+                    notes.append(piece.status)
+                } else {
+                    outputs.append(TextPipeline.rules(chunk, spokenPunctuation: spokenCommands))
+                    problems.append(piece.status)
                 }
-                let first = await group.next() ?? .timedOut
-                group.cancelAll()
-                return first
             }
-            switch outcome {
-            case .timedOut:
-                return Result(text: nil, status: "Model took longer than \(Int(seconds)) s, used rules.")
-            case .failed(let message):
-                return Result(text: nil, status: "Model error (\(message)), used rules.")
-            case .text(let candidate):
-                let verdict = PolishValidator.evaluate(candidate, original: raw)
-                if let text = verdict.text { return Result(text: text, status: "Apple Intelligence: \(verdict.reason).") }
-                return Result(text: nil, status: "Model output rejected (\(verdict.reason)), used rules.")
+            guard aiParts > 0 else {
+                return Result(text: nil, status: (problems.first ?? "Model failed") + ", used rules.")
             }
+            let text = outputs.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if chunks.count == 1 {
+                return Result(text: text, status: "Apple Intelligence (\(style.title)): \(notes.first ?? "ok").")
+            }
+            var status = "Apple Intelligence (\(style.title)) cleaned \(aiParts) of \(chunks.count) parts"
+            if let first = problems.first { status += "; rules for the rest (\(first))" }
+            return Result(text: text, status: status + ".")
         }
         #endif
         return Result(text: nil, status: availabilityDescription)
     }
 
+    #if canImport(FoundationModels)
+    /// One piece through the model, validated. Splits the piece in two if it overflows the context window.
+    @available(iOS 26.0, *)
+    private static func polishPiece(_ chunk: String, spokenCommands: Bool, style: WritingStyle,
+                                    part: Int, of parts: Int, depth: Int) async -> Result {
+        let seconds = timeout(for: chunk)
+        let outcome: Outcome = await withTaskGroup(of: Outcome.self) { group in
+            group.addTask { await runModel(chunk, spokenCommands: spokenCommands, style: style, part: part, of: parts) }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return .timedOut
+            }
+            let first = await group.next() ?? .timedOut
+            group.cancelAll()
+            return first
+        }
+        switch outcome {
+        case .timedOut:
+            return Result(text: nil, status: "model took longer than \(Int(seconds)) s")
+        case .contextExceeded:
+            let halves = PolishChunker.chunks(chunk, target: max(20, PolishChunker.wordCount(chunk) / 2),
+                                              max: max(30, PolishChunker.wordCount(chunk) / 2 + 10))
+            guard depth < 2, halves.count > 1 else { return Result(text: nil, status: "text too long for the model") }
+            var texts: [String] = []
+            for half in halves {
+                let r = await polishPiece(half, spokenCommands: spokenCommands, style: style, part: part, of: parts, depth: depth + 1)
+                texts.append(r.text ?? TextPipeline.rules(half, spokenPunctuation: spokenCommands))
+            }
+            return Result(text: texts.joined(separator: " "), status: "ok (split to fit)")
+        case .failed(let message):
+            return Result(text: nil, status: "model error: \(message)")
+        case .text(let candidate):
+            let reference = TextPipeline.rules(chunk, spokenPunctuation: spokenCommands)
+            let verdict = PolishValidator.evaluate(candidate, original: chunk, reference: reference)
+            if let text = verdict.text { return Result(text: text, status: verdict.reason) }
+            return Result(text: nil, status: "model output rejected: \(verdict.reason)")
+        }
+    }
+    #endif
+
     private enum Outcome: Sendable {
         case text(String)
         case failed(String)
+        case contextExceeded
         case timedOut
     }
 
     #if canImport(FoundationModels)
     @available(iOS 26.0, *)
-    private static func runModel(_ raw: String, spokenCommands: Bool) async -> Outcome {
+    private static func runModel(_ raw: String, spokenCommands: Bool, style: WritingStyle, part: Int, of parts: Int) async -> Outcome {
+        // A fresh session per piece: no earlier text in the context window.
         let session = LanguageModelSession(instructions: PolishPrompt.instructions)
         do {
             let response = try await session.respond(
-                to: PolishPrompt.prompt(for: raw, spokenCommands: spokenCommands),
+                to: PolishPrompt.prompt(for: raw, spokenCommands: spokenCommands, part: part, of: parts, tone: style.toneInstruction),
                 generating: CleanedDictation.self,
                 options: GenerationOptions(temperature: 0)
             )
             return .text(response.content.text)
+        } catch let error as LanguageModelSession.GenerationError {
+            if case .exceededContextWindowSize = error { return .contextExceeded }
+            return .failed(String(describing: error).prefix(120).description)
         } catch {
             return .failed(String(describing: error).prefix(120).description)
         }
