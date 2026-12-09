@@ -10,6 +10,34 @@
   `PostPolish` (closing period, paragraphs, trailing-space and question-mark fixes) and the validator like the other engines. Test Lab
   exports record every engine's output under its id.
 
+## v4: onboard cleanup model (default)
+
+- `OnboardLLMEngine` ("onboard-llm", App/OnboardLLMEngine.swift) is the default cleanup engine; v4 switches existing installs to it once
+  (`CleanupEngines.migrateToV4`). Apple Intelligence and Rules stay selectable.
+- Pipeline (the eval's "hybrid + guard"): rules (TextCleaner), then Qwen2.5 with prompt v4 (FlowCleanup `LLMPromptV4`, generated from the
+  evals' tools/cleanup_prompt.py by tools/gen_prompt.py) fed the rules output, chunked at ~110-150 words, then `OutputGuard.check(raw, llm, rules)`
+  and `PolishValidator.correctionResidue`, per-chunk fallback to the rules text, then `PostPolish`.
+- Runtime (`LlamaRunner`, App/LlamaRunner.swift): llama.cpp via mattt/llama.swift 3.1.1 (exact), main app only. n_ctx 2048, n_batch 512,
+  greedy, no repetition penalty, stop at <|im_end|> or min(1500, words x 2.5 + 80) tokens, deadline 8 s per chunk on Metal / 15 s on CPU.
+  Metal (all layers) in the foreground, CPU (n_gpu_layers 0, no KQV / op offload) in the background; switching reloads the model.
+  The prompt prefix (system + few-shot turns, ~990 tokens) is decoded once per load and kept in the KV cache; each dictation does
+  `llama_memory_seq_rm` from the prefix and decodes only its own turn. Loaded when a session starts, unloaded on memory warnings
+  and when the session ends.
+- Model files (App/ModelStore.swift): Qwen2.5 1.5B Q4_K_M (1.12 GB, default) or 0.5B (491 MB, fast) from Hugging Face, in
+  Application Support/Models (excluded from backup), resumable (resume data kept), Wi-Fi only unless "Allow cellular data", SHA-256
+  verified before use, or imported from Files (.gguf, matched by size and verified). Until verified, the engine is unavailable and the
+  rules are used.
+- Simulator: llama.swift has no Simulator slice, so the Simulator workflow drops it (tools/strip_device_only.py) and the engine
+  reports "not in this build".
+
+## v4: Whisper mode (speech)
+
+`WhisperSpeechEngine` (App/WhisperSpeechEngine.swift), WhisperKit 1.1.1: "Whisper mode (small.en)" (openai_whisper-small.en_217MB)
+or "Whisper mode fast (base.en)". Audio is collected as 16 kHz mono while recording and transcribed once after stop (language en,
+temperature 0, no timestamps, VAD chunking for long audio) after an energy VAD gate (no speech, no Whisper call) and RMS
+normalization to about -20 dBFS. Neural Engine + CPU only (no GPU, so it works in the background). Apple Speech runs alongside for the
+live preview and is the fallback while the model downloads (first use) or if Whisper fails or returns a typical silence hallucination.
+
 ## Quiet speech
 
 Two layers, both on by default except voice processing:

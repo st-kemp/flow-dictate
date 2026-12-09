@@ -54,6 +54,17 @@ deletes everything. Test Lab recordings don't go to the keyboard, the clipboard 
 Engines sit behind the `CleanupEngine` protocol (`App/CleanupEngine.swift`). A later build can add an
 `onboard-llm` engine and run the same prompts through more than one engine. Each one then adds an `engineOutputs` entry.
 
+## Schema v4 (v4.0)
+
+- Every recording runs **every** cleanup engine (rules, onboard-llm, apple-fm) one after the other; the selected engine still decides
+  the text shown. `engineOutputs[]` has one entry per engine: `text` (null = fell back to rules), `status`, `seconds`, and `detail`
+  (onboard-llm: model, backend metal/cpu, guard ok or reasons, tokensOut, prefillMs, generateMs, loadMs, prefixCached, chunks,
+  modelChunks, fallback).
+- Each result has `benchId` (from the prompt) so the box eval can score it; `app` adds onboardModel, onboardModelReady, llamaCompiled,
+  whisperCompiled; `settings.speechEngine` is apple-speech, whisper-small or whisper-base.
+- Box eval scoring: `python3 tools/testlab_to_eval.py export.json --score` writes per-engine outputs keyed by golden id (bench-v2:N)
+  and scores them with flowdictate-evals' score_cleanup.py on just the recorded cases.
+
 ## Grading
 
 ```sh
