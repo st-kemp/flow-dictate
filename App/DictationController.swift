@@ -159,8 +159,15 @@ final class DictationController: ObservableObject {
     static func fallbackNote(for status: String) -> String {
         let low = status.lowercased()
         guard low.contains("rules used") || low.contains("rules for the rest") else { return "" }
+        if low.contains("cancelled") { return "basic cleanup (you skipped the model)" }
         if low.contains("timeout") || low.contains("budget") { return "basic cleanup (model ran out of time)" }
         return "basic cleanup (model output not used)"
+    }
+
+    /// "Use basic cleanup now": stop waiting for the model; the rules text is delivered.
+    func useBasicCleanupNow() {
+        guard phase == .processing else { return }
+        CleanupCancel.request()
     }
 
     func toggle() {
@@ -245,6 +252,7 @@ final class DictationController: ObservableObject {
         isStopping = true
         defer { isStopping = false }
         phase = .processing
+        CleanupCancel.reset()
         publishState()
         let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "FinishDictation", expirationHandler: nil)
         defer { UIApplication.shared.endBackgroundTask(backgroundTask) }

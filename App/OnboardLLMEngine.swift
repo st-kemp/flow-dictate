@@ -54,8 +54,9 @@ struct OnboardLLMEngine: CleanupEngine {
         for chunk in chunks {
             let words = PolishChunker.wordCount(chunk)
             let left = budget - Date().timeIntervalSince(start)
-            if left < 3 {
-                if !reasons.contains("budget") { reasons.append("budget") }
+            if left < 3 || CleanupCancel.isRequested {
+                let why = CleanupCancel.isRequested ? "cancelled" : "budget"
+                if !reasons.contains(why) { reasons.append(why) }
                 pieces.append(chunk)
                 continue
             }

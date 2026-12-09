@@ -118,6 +118,12 @@ struct ContentView: View {
         .buttonStyle(.borderedProminent)
         .tint(listening ? Color.red : Color.accentColor)
         .disabled(dictation.phase == .processing)
+        if dictation.phase == .processing {
+            Button("Use basic cleanup now") { dictation.useBasicCleanupNow() }
+                .font(.callout)
+                .padding(.top, 6)
+                .accessibilityIdentifier("useBasicCleanup")
+        }
     }
 
     @ViewBuilder

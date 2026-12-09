@@ -157,6 +157,7 @@ actor LlamaRunner {
         while true {
             if produced >= limit { hitLimit = true; break }
             if Date() > deadline { timedOut = true; break }
+            if CleanupCancel.isRequested { timedOut = true; break }
             var token = llama_sampler_sample(sampler, ctx, -1)
             if llama_vocab_is_eog(vocab, token) { break }
             bytes.append(contentsOf: piece(token))
