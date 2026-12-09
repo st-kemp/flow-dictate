@@ -15,7 +15,7 @@ enum SelfCorrections {
     /// Most words "scratch that" may remove when it lands on a clause start.
     static let scratchWindow = 16
 
-    private enum Strength { case strong, needsPause, actuallyMakeThat, makeThat, iMean, sorry }
+    private enum Strength { case strong, medium, needsPause, actuallyMakeThat, makeThat, iMean, sorry, bareNo, bareActually }
     private struct Marker {
         let words: [String]
         let strength: Strength
@@ -26,6 +26,8 @@ enum SelfCorrections {
         var needsAlignment: Bool
         /// Unmistakable marker: if nothing can be aligned, drop the marker words and keep the rest.
         var dropMarkerIfUnsure: Bool
+        /// Bare "no" / "actually": only when the words after it clearly restate the words before it.
+        var strict: Bool = false
     }
 
     private static let deletion: [[String]] = [["scratch", "that"], ["delete", "that"], ["strike", "that"]]
@@ -33,17 +35,43 @@ enum SelfCorrections {
     /// Longest first.
     private static let replacement: [Marker] = [
         Marker(words: ["no", "wait", "make", "that"], strength: .strong),
+        Marker(words: ["no", "actually", "make", "that"], strength: .strong),
+        Marker(words: ["no", "make", "that"], strength: .strong),
         Marker(words: ["no", "wait", "i", "mean"], strength: .strong),
         Marker(words: ["no", "wait"], strength: .strong),
+        Marker(words: ["no", "weight"], strength: .strong),
+        Marker(words: ["no", "sorry"], strength: .medium),
         Marker(words: ["actually", "make", "that"], strength: .actuallyMakeThat),
-        Marker(words: ["wait", "no"], strength: .needsPause),
+        Marker(words: ["wait", "no"], strength: .medium),
         Marker(words: ["actually", "no"], strength: .needsPause),
-        Marker(words: ["no", "actually"], strength: .needsPause),
+        Marker(words: ["no", "actually"], strength: .medium),
         Marker(words: ["or", "rather"], strength: .needsPause),
         Marker(words: ["make", "that"], strength: .makeThat),
         Marker(words: ["i", "mean"], strength: .iMean),
         Marker(words: ["sorry"], strength: .sorry),
+        Marker(words: ["no"], strength: .bareNo),
+        Marker(words: ["actually"], strength: .bareActually),
     ]
+
+    /// Bare "no" is usually just "no": these before or after it keep it.
+    private static let bareNoPrev: Set<String> = [
+        "there's", "theres", "is", "was", "be", "the", "a", "with", "no", "said", "say", "says", "saying", "have", "has",
+        "had", "are", "were", "there", "been", "answer", "means", "yes", "or", "and", "of", "almost", "absolutely",
+        "definitely", "got", "get", "take", "takes", "know", "knew", "i", "we", "you", "they", "he", "she", "it", "oh",
+        "by", "in", "for", "make", "made", "mean", "meant", "to", "just", "but", "so",
+    ]
+    private static let bareNoNext: Set<String> = [
+        "one", "problem", "problems", "way", "longer", "more", "matter", "idea", "thanks", "doubt", "need", "big", "worries",
+        "rush", "clue", "reason", "time", "chance", "less", "fewer", "sense", "good", "such", "other", "offense", "pressure",
+        "comment", "kidding", "thank", "i", "we", "you", "it", "that", "not", "and", "but", "worry", "need", "longer",
+        "matter", "deal", "excuse", "joke", "rain", "luck", "signal", "service", "power", "wifi", "money",
+    ]
+    private static let bareActuallyPrev: Set<String> = [
+        "i", "we", "you", "they", "he", "she", "it", "was", "is", "are", "were", "be", "been", "not", "really", "i'm",
+        "it's", "that's", "we're", "you're", "they're", "i've", "do", "did", "does", "can", "could", "would", "will",
+        "should", "to", "and", "but", "so", "or", "this", "that",
+    ]
+    private static let prepositions: Set<String> = ["at", "on", "in", "to", "for", "with", "from", "by", "near", "under", "behind"]
 
     private static let noWaitBlockers: Set<String> = ["there's", "theres", "is", "was", "be", "the", "a", "with", "no"]
     private static let iMeanBlockers: Set<String> = ["what", "you", "do", "don't", "didn't", "did", "does", "i", "said", "really", "if"]
@@ -77,6 +105,7 @@ enum SelfCorrections {
     ]
     private static let softeners: Set<String> = ["just", "only", "actually", "maybe", "probably", "really", "like"]
     private static let greetings: Set<String> = ["hi", "hey", "hello", "dear", "yo", "hiya", "howdy"]
+    private static let questionAux: Set<String> = ["can", "could", "would", "will", "do", "did", "does", "are", "is", "should"]
 
     /// Function words that only look capitalized because the recognizer started a sentence at the marker.
     private static let commonLowercase: Set<String> = [
@@ -138,6 +167,7 @@ enum SelfCorrections {
         }
         if n < t.count, !t[n - 1].endsSentence, !t[n - 1].hasPause {
             let next = t[n]
+            if questionAux.contains(next.key) { return 0 } // "hey can you ..." is one clause
             if !functionWords.contains(next.key), !clauseStarters.contains(next.key), !softeners.contains(next.key),
                !["so", "um", "uh", "okay", "ok", "just", "quick"].contains(next.key) {
                 n += 1
@@ -189,6 +219,8 @@ enum SelfCorrections {
                 return .swapped(resume: window.lowerBound)
             }
         }
+        // 4. Same ending, different middle: "turn left at the light no sorry right at the light".
+        if let k = suffixAligned(t, window: window, rep: rep, markerAt: i) { return .deleteFrom(k) }
         // 3. A later content word lines up: "12 oak street no wait 14 oak street", "milk ... scratch that just milk".
         if rep.count > 1 {
             for j in 1..<min(3, rep.count) {
@@ -202,6 +234,40 @@ enum SelfCorrections {
             }
         }
         return nil
+    }
+
+    /// Index to delete from when the repair ends with the same 2+ words as the text before the marker and differs only
+    /// in the 1-3 words in front of them.
+    private static func suffixAligned(_ t: [Token], window: Range<Int>, rep: [Token], markerAt i: Int) -> Int? {
+        guard rep.count >= 3, rep.count < 6 || rep.last?.endsSentence == true else { return nil }
+        let before = t[window].map(\.key)
+        let after = rep.map(\.key)
+        var c = 0
+        while c < before.count, c < after.count, before[before.count - 1 - c] == after[after.count - 1 - c] { c += 1 }
+        let core = after.count - c
+        guard c >= 2, core >= 1, core <= 3 else { return nil }
+        let k = i - c - core
+        guard k >= window.lowerBound else { return nil }
+        return k
+    }
+
+    /// For bare "no" / "actually": do the words after the marker restate what came before it?
+    private static func restates(_ t: [Token], window: Range<Int>, markerAt i: Int, markerEnd mEnd: Int) -> Bool {
+        let rep = repair(t, from: mEnd)
+        guard let r0 = rep.first else { return false }
+        let paused = t[i - 1].hasPause || t[mEnd - 1].hasPause
+        // Same kind of value: "Monday, actually, Tuesday", "six am actually seven am".
+        if let cls = WordClass.of(r0.key), lastIndex(t, in: window, { WordClass.of($0.key) == cls }) != nil { return true }
+        if suffixAligned(t, window: window, rep: rep, markerAt: i) != nil { return true }
+        for k in window where t[k].key == r0.key {
+            if paused { return true }                                              // "option A, no, option B"
+            guard rep.count > 1, k + 1 < i else { continue }
+            let r1 = rep[1].key, b1 = t[k + 1].key
+            if r1 == b1 { return true }                                            // "she's from spain actually she's from portugal"
+            if let c = WordClass.of(r1), WordClass.of(b1) == c { return true }     // "it's tuesday actually it's wednesday"
+            if let rl = rep.last?.key, rl == t[i - 1].key, rep.count >= 2 { return true } // "the blue folder no the green folder"
+        }
+        return false
     }
 
     // MARK: - Replacement markers
@@ -222,6 +288,15 @@ enum SelfCorrections {
             case .strong:
                 if noWaitBlockers.contains(prev.key) && !pause { continue }
                 return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: true)
+            case .medium:
+                if noWaitBlockers.contains(prev.key) && !pause { continue }
+                return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: false)
+            case .bareNo:
+                if prev.endsSentence || bareNoPrev.contains(prev.key) || bareNoNext.contains(t[last + 1].key) { continue }
+                return Hit(length: length, needsAlignment: true, dropMarkerIfUnsure: false, strict: true)
+            case .bareActually:
+                if prev.endsSentence || bareActuallyPrev.contains(prev.key) { continue }
+                return Hit(length: length, needsAlignment: true, dropMarkerIfUnsure: false, strict: true)
             case .needsPause:
                 if !pause { continue }
                 return Hit(length: length, needsAlignment: false, dropMarkerIfUnsure: false)
@@ -263,6 +338,7 @@ enum SelfCorrections {
         let window = s..<i
         let pauseBefore = t[i - 1].trail.contains(",")
 
+        if hit.strict, !restates(t, window: window, markerAt: i, markerEnd: mEnd) { return nil }
         if let a = align(&t, window: window, markerAt: i, markerEnd: mEnd) {
             switch a {
             case .swapped(let resume):
@@ -274,6 +350,13 @@ enum SelfCorrections {
             }
         }
         if hit.needsAlignment { return nil }
+
+        // "call me at home no wait on my cell": the repair restarts at a preposition; replace from the last one.
+        if prepositions.contains(t[mEnd].key), let k = lastIndex(t, in: window, { prepositions.contains($0.key) }), k > window.lowerBound {
+            t.removeSubrange(k..<mEnd)
+            lowercaseCommon(&t, at: k)
+            return window.lowerBound
+        }
 
         // Nothing lines up. Swap just the last word when it is a content word and the repair is not a new clause:
         // "flying to Boston no wait Chicago on Friday". Otherwise keep everything and drop only an unmistakable marker.
@@ -330,7 +413,8 @@ enum SelfCorrections {
                     for c in (lo..<i).reversed() where c == ss || clauseStarters.contains(t[c].key) {
                         var c = c
                         // "i also need to ..." starts at "i", not "also".
-                        while c - 1 >= lo, !t[c - 1].endsSentence, clauseStarters.contains(t[c - 1].key) { c -= 1 }
+                        while c - 1 >= lo, !t[c - 1].endsSentence, clauseStarters.contains(t[c - 1].key) || questionAux.contains(t[c - 1].key) { c -= 1 }
+                        if c == 1, greetings.contains(t[0].key), !t[0].endsSentence { c = 0 }
                         start = c
                         break
                     }
@@ -338,8 +422,11 @@ enum SelfCorrections {
             }
         }
         guard let s = start, s < i else { return nil }
-        // Never wipe the whole message.
-        if s == 0 && mEnd >= t.count { return nil }
+        // Never wipe the whole message: "great job scratch that" keeps the words and drops the marker.
+        if s == 0 && mEnd >= t.count {
+            Edit.remove(&t, i..<mEnd)
+            return t.count
+        }
         Edit.remove(&t, s..<mEnd)
         if s < t.count { lowercaseCommon(&t, at: s) }
         return s

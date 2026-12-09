@@ -7,6 +7,8 @@ public struct CleanupOptions: Equatable, Sendable {
     public var applySelfCorrections: Bool
     public var spokenPunctuation: Bool
     public var ensureTerminalPunctuation: Bool
+    /// Phone numbers, money, percentages, clock times and dates as digits.
+    public var convertNumbers: Bool
     /// Words and names the user wants spelled and capitalized their way ("Stephen Kemp", "iPhone", "GitHub").
     /// Matching is per word and ignores case.
     public var vocabulary: [String]
@@ -17,8 +19,10 @@ public struct CleanupOptions: Equatable, Sendable {
         applySelfCorrections: Bool = true,
         spokenPunctuation: Bool = true,
         ensureTerminalPunctuation: Bool = true,
-        vocabulary: [String] = []
+        vocabulary: [String] = [],
+        convertNumbers: Bool = true
     ) {
+        self.convertNumbers = convertNumbers
         self.vocabulary = vocabulary
         self.removeFillers = removeFillers
         self.collapseRepeats = collapseRepeats
@@ -40,6 +44,8 @@ public enum TextCleaner {
         if options.removeFillers { tokens = Fillers.remove(tokens) }
         if options.applySelfCorrections { tokens = SelfCorrections.apply(tokens) }
         if options.collapseRepeats { tokens = Repeats.collapse(tokens) }
+        if options.convertNumbers { tokens = Numbers.apply(tokens) }
+        tokens = Places.apply(tokens)
         return Formatter.render(tokens, ensureTerminalPunctuation: options.ensureTerminalPunctuation,
                                 vocabulary: Names.map(extra: options.vocabulary))
     }

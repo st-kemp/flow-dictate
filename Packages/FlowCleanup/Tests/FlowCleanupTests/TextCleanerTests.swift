@@ -96,7 +96,7 @@ final class TextCleanerTests: XCTestCase {
         XCTAssertEqual(clean("we start testing next week i also need to schedule a meeting with the design team scratch that i'll just send them an email"),
                        "We start testing next week I'll just send them an email.")
         // Never wipes the whole message, and "scratch that itch" is a verb phrase.
-        XCTAssertEqual(clean("buy milk scratch that"), "Buy milk scratch that.")
+        XCTAssertEqual(clean("buy milk scratch that"), "Buy milk.")
         XCTAssertEqual(clean("I need to scratch that itch"), "I need to scratch that itch.")
     }
 
@@ -107,13 +107,13 @@ final class TextCleanerTests: XCTestCase {
     }
 
     func testNumberAndTimeCorrections() {
-        XCTAssertEqual(clean("the price is 49 dollars no wait 59 dollars"), "The price is 59 dollars.")
+        XCTAssertEqual(clean("the price is 49 dollars no wait 59 dollars"), "The price is $59.")
         XCTAssertEqual(clean("The meeting is at 2 PM, sorry, 3 PM."), "The meeting is at 3 PM.")
-        XCTAssertEqual(clean("the meeting is at 2 pm sorry 3 pm"), "The meeting is at 3 pm.")
-        XCTAssertEqual(clean("my address is 12 oak street no wait 14 oak street"), "My address is 14 oak street.")
+        XCTAssertEqual(clean("the meeting is at 2 pm sorry 3 pm"), "The meeting is at 3 PM.")
+        XCTAssertEqual(clean("my address is 12 oak street no wait 14 oak street"), "My address is 14 Oak Street.")
         XCTAssertEqual(clean("i think there are about fifty of them actually make that sixty because more signed up"),
                        "I think there are about sixty of them because more signed up.")
-        XCTAssertEqual(clean("i'll be there at five i mean five thirty"), "I'll be there at five thirty.")
+        XCTAssertEqual(clean("i'll be there at five i mean five thirty"), "I'll be there at 5:30.")
         XCTAssertEqual(clean("The price is $49, no wait, $59."), "The price is $59.")
     }
 
@@ -155,11 +155,11 @@ final class TextCleanerTests: XCTestCase {
 
     func testWeekdaysAndMonthsCapitalized() {
         XCTAssertEqual(clean("see you monday in march or may"), "See you Monday in March or may.")
-        XCTAssertEqual(clean("we march on december twelfth"), "We march on December twelfth.")
+        XCTAssertEqual(clean("we march on december twelfth"), "We march on December 12th.")
     }
 
     func testDigitWordsNotCollapsed() {
-        XCTAssertEqual(clean("call me at five five five one two three four"), "Call me at five five five one two three four.")
+        XCTAssertEqual(clean("call me at five five five one two three four"), "Call me at 555-1234.")
     }
 
     func testEmailsAndURLs() {
