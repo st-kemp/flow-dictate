@@ -71,12 +71,12 @@ iOS has no public API to jump back to the previous app. After stopping in the ap
 - Keyboard-to-app needs a visible app switch: iOS doesn't allow recording from a keyboard, and there's no API to return automatically.
 - Speech recognition: on-device when the phone supports it (no time limit). Server recognition has roughly a 1-minute-per-request limit; the app restarts segments automatically but may drop a word at the boundaries. Recognition in the background relies on the active audio session and is not guaranteed by Apple.
 - Rule-based cleanup is a deliberately conservative safety net: a correction removes at most the corrected value, the last few words or one clause, never a greeting or the whole message, and "sorry" / "I mean" / "make that" without pauses only apply when the corrected value lines up (for example "friday sorry thursday"). Spoken list commands: "bullet point" / "new bullet" and "number one, number two..."; "new paragraph" and "new line". Paragraphing of long run-on speech is left to the model.
-- The model pass needs iOS 26 + Apple Intelligence (iPhone 15 Pro or newer) and is skipped otherwise. Its output is rejected (rules are used) if it is empty, reads like a chat reply, adds numbers or several words that weren't said, or drops far more than a spoken correction explains. Use **Test cleanup** in the app to compare raw, rules and model output.
+- The default model pass is Qwen2.5 1.5B run on the phone with llama.cpp (about 1.1 GB download; works on any recent iPhone). Apple Intelligence (Apple Foundation Models) is an optional alternative that needs iOS 26 on an iPhone 15 Pro or newer. Either is skipped, and the rules text used, when unavailable. Its output is rejected (rules are used) if it is empty, reads like a chat reply, adds numbers or several words that weren't said, or drops far more than a spoken correction explains. Use **Test cleanup** in the app to compare raw, rules and model output.
 - English (en-US) only in v1. No app icon yet.
 
 ## Roadmap
 
-- Evaluate **WhisperKit** (on-device Whisper via Core ML) and **Cohere Transcribe 2 Nano** for accuracy, latency and battery vs Apple Speech; pluggable `Transcriber` protocol.
+- WhisperKit (on-device Whisper via Core ML) is shipped as an optional speech engine; compare accuracy, latency and battery vs Apple Speech; pluggable `Transcriber` protocol.
 - Better LLM cleanup: user dictionary / names, per-app tone (email vs chat), optional user-supplied API key.
 - Personal vocabulary (`contextualStrings`), more languages, app icon, haptics, history list.
 - Keyboard: QWERTY layout, waveform while listening (done).
