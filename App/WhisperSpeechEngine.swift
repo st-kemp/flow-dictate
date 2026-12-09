@@ -78,7 +78,10 @@ final class WhisperStore: ObservableObject {
     /// Starts (or joins) the download. Returns the model folder, or nil on failure.
     @discardableResult
     func download(_ v: WhisperVariant) async -> URL? {
-        if let f = folder(v) { states[v] = kitLoaded(v) ? .ready : .ready; return f }
+        if let f = folder(v) {
+            if state(v) != .loading { states[v] = .ready }
+            return f
+        }
         if let running = downloads[v] { return await running.value }
         #if canImport(WhisperKit)
         states[v] = .downloading(0)
@@ -297,7 +300,8 @@ final class WhisperSpeechEngine: SpeechEngine {
     }
 
     func finish() async -> String {
-        let appleText = liveOK ? await live.finish() : ""
+        var appleText = ""
+        if liveOK { appleText = await live.finish() }
         let audio = collector.take()
         let seconds = Double(audio.count) / 16_000
         let (fraction, peak) = WhisperAudio.speechFraction(audio)

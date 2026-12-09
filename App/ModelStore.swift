@@ -140,13 +140,14 @@ final class ModelDownloader: NSObject, ObservableObject {
 
     func refresh() {
         for m in LLMModel.allCases where tasks[m] == nil {
-            if case .verifying = states[m] { continue }
+            let current = states[m] ?? .missing
+            if case .verifying = current { continue }
             if ModelFiles.readyURL(for: m) != nil {
                 states[m] = .ready
             } else if let data = try? Data(contentsOf: ModelFiles.resumeDataURL(for: m)), !data.isEmpty {
-                if case .failed = states[m] { continue }
+                if case .failed = current { continue }
                 states[m] = .paused(received: 0)
-            } else if case .failed = states[m] {
+            } else if case .failed = current {
                 continue
             } else {
                 states[m] = .missing

@@ -41,11 +41,11 @@ enum TextPipeline {
             for engine in CleanupEngines.all where engine.id != CleanupEngines.rules.id {
                 runs.append(await engine.clean(request))
             }
-            let chosen = aiPolish ? runs.first { $0.engine == preferred.id && !($0.text ?? "").isEmpty } : nil
+            let chosen: EngineRun? = aiPolish ? runs.first(where: { $0.engine == preferred.id && !($0.text ?? "").isEmpty }) : nil
             if let chosen, let text = chosen.text {
                 return Output(text: text, engine: chosen.engine, runs: runs, rulesText: ruleBased, aiStatus: chosen.status)
             }
-            let status = aiPolish ? (runs.first { $0.engine == preferred.id }?.status ?? "Rules only.") : "AI cleanup is off."
+            let status = aiPolish ? (runs.first(where: { $0.engine == preferred.id })?.status ?? "Rules only.") : "AI cleanup is off."
             return Output(text: ruleBased, engine: rulesRun.engine, runs: runs, rulesText: ruleBased, aiStatus: status)
         }
         guard aiPolish, !ruleBased.isEmpty, preferred.id != CleanupEngines.rules.id else {
