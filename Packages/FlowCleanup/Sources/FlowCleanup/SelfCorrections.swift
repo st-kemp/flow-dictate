@@ -45,6 +45,7 @@ enum SelfCorrections {
         Marker(words: ["no", "sorry"], strength: .medium),
         Marker(words: ["actually", "make", "that"], strength: .actuallyMakeThat),
         Marker(words: ["wait", "no"], strength: .medium),
+        Marker(words: ["or", "actually", "no"], strength: .strong),
         Marker(words: ["actually", "no"], strength: .needsPause),
         Marker(words: ["no", "actually"], strength: .medium),
         Marker(words: ["or", "rather"], strength: .needsPause),
@@ -358,6 +359,16 @@ enum SelfCorrections {
         }
 
         if hit.strict, !restates(t, window: window, markerAt: i, markerEnd: mEnd) { return nil }
+
+        // "maybe we could try the Italian place or actually no let's do the Thai place": the repair is a new suggestion
+        // ("let's ..."), so the earlier suggestion that starts at "maybe" is dropped.
+        if t[i].key == "or", t[mEnd].key == "let's" || t[mEnd].key == "lets",
+           let k = lastIndex(t, in: max(sentenceStart(t, containing: i), floor)..<i, { $0.key == "maybe" }),
+           k > max(sentenceStart(t, containing: i), floor) {
+            t.removeSubrange(k..<mEnd)
+            lowercaseCommon(&t, at: k)
+            return window.lowerBound
+        }
         if let a = align(&t, window: window, markerAt: i, markerEnd: mEnd) {
             switch a {
             case .swapped(let resume):
