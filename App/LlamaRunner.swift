@@ -113,9 +113,12 @@ actor LlamaRunner {
         return ms
     }
 
-    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, deadline: Date) throws -> Output {
+    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, timeout: Double) throws -> Output {
         let wasCached = loadedPath == path && loadedGPU == gpu && ctx != nil && prefixCount > 0
         let loadMs = try prepare(path: path, gpu: gpu)
+        // The clock starts here, after any wait for the actor (a warm-up load in progress) and the load itself: v4 started
+        // it before the call, so the first dictation after a cold start timed out with zero tokens (Test Lab fill-001: 10.2 s).
+        let deadline = Date().addingTimeInterval(timeout)
         guard let ctx, let vocab, let sampler else { throw RunnerError.contextFailed }
         // Drop the previous dictation's turn; the prefix stays in the KV cache.
         let memory = llama_get_memory(ctx)
@@ -211,7 +214,7 @@ actor LlamaRunner {
     }
     #else
     func prepare(path: String, gpu: Bool) throws -> Int { throw RunnerError.notCompiled }
-    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, deadline: Date) throws -> Output {
+    func generate(transcript: String, path: String, gpu: Bool, inputWords: Int, timeout: Double) throws -> Output {
         throw RunnerError.notCompiled
     }
     func unload() {}

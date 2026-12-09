@@ -50,10 +50,10 @@ struct OnboardLLMEngine: CleanupEngine {
         var cached = true
         for chunk in chunks {
             let words = PolishChunker.wordCount(chunk)
-            let deadline = Date().addingTimeInterval(Self.timeout(words: words, gpu: gpu))
+            let timeout = Self.timeout(words: words, gpu: gpu)
             do {
                 let out = try await LlamaRunner.shared.generate(transcript: chunk, path: url.path, gpu: gpu,
-                                                                inputWords: words, deadline: deadline)
+                                                                inputWords: words, timeout: timeout)
                 tokensOut += out.outputTokens; prefill += out.prefillMs; generate += out.generateMs; load += out.loadMs
                 cached = cached && out.prefixWasCached
                 if out.timedOut { reasons.append("timeout"); pieces.append(chunk); continue }
