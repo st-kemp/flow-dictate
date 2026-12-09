@@ -44,6 +44,7 @@ public struct TranscriptAccumulator: Sendable {
     ///   - isFinal: result.isFinal (the task is done)
     public mutating func update(_ text: String, utteranceEnded: Bool = false, isFinal: Bool = false) {
         var incoming = Self.trimmed(text)
+        reviseLastCommitIfReplayed(incoming)
         let baseWords = Self.normWords(taskCommitted.joined(separator: " "))
         if !baseWords.isEmpty, !incoming.isEmpty {
             let inWords = Self.normWords(incoming)
@@ -65,6 +66,31 @@ public struct TranscriptAccumulator: Sendable {
         if utteranceEnded || isFinal {
             commitCurrent()
         }
+    }
+
+    /// Server recognition (and the Simulator) can mark partial results as finished utterances and then replay the
+    /// whole task with the last committed piece revised ("Let" then "Let's meet on"). If the incoming text starts with
+    /// everything committed before that piece and then re-says the piece (at most its last word changed, same first
+    /// word or a longer form of it), the piece is uncommitted so the replay replaces it instead of being appended.
+    private mutating func reviseLastCommitIfReplayed(_ incoming: String) {
+        guard current.isEmpty, let last = taskCommitted.last, !segments.isEmpty else { return }
+        let lastWords = Self.normWords(last)
+        let before = Self.normWords(taskCommitted.dropLast().joined(separator: " "))
+        let inWords = Self.normWords(incoming)
+        guard !lastWords.isEmpty, inWords.count >= before.count + lastWords.count,
+              Array(inWords.prefix(before.count)) == before else { return }
+        let rest = Array(inWords.dropFirst(before.count))
+        let shared = zip(lastWords, rest).prefix { $0 == $1 }.count
+        // Only when the replay is longer than the piece (a new utterance of the same length is kept).
+        guard rest.count > lastWords.count, shared >= lastWords.count - 1 else { return }
+        if shared < lastWords.count {
+            // The revised word must look like a correction of the old one ("Let"/"Let's", "send"/"sent"), not a
+            // different word ("one"/"two"), which would be a new utterance that starts like the last one.
+            let old = lastWords[shared], new = rest[shared]
+            guard old.hasPrefix(new) || new.hasPrefix(old) || Self.editDistance(old, new) <= 1 else { return }
+        }
+        taskCommitted.removeLast()
+        segments.removeLast()
     }
 
     private mutating func commitCurrent() {
@@ -114,6 +140,21 @@ public struct TranscriptAccumulator: Sendable {
             index += 1
         }
         return tokens[index...].joined(separator: " ")
+    }
+
+    static func editDistance(_ a: String, _ b: String) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var prev = Array(0...y.count)
+        for i in 1...x.count {
+            var cur = [i] + Array(repeating: 0, count: y.count)
+            for j in 1...y.count {
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1))
+            }
+            prev = cur
+        }
+        return prev[y.count]
     }
 
     static func normWords(_ s: String) -> [String] {
