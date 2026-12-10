@@ -130,6 +130,11 @@ struct SettingsView: View {
                     Label("Test Lab", systemImage: "checklist")
                 }
                 NavigationLink {
+                    PromptTestLabView()
+                } label: {
+                    Label("Prompt Test Lab", systemImage: "flask")
+                }
+                NavigationLink {
                     DiagnosticsView()
                 } label: {
                     Label("Diagnostics", systemImage: "stethoscope")

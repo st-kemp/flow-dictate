@@ -89,6 +89,9 @@ enum LLMPolisher {
         let text: String?
         /// Short human-readable status for the result screen and the Test cleanup screen.
         let status: String
+        /// The model's accepted output before PostPolish (nil when a piece fell back to the rules or failed).
+        /// The Prompt Test Lab records this as the raw model output; production callers ignore it.
+        let raw: String? = nil
     }
 
     static var isAvailable: Bool {
@@ -118,8 +121,10 @@ enum LLMPolisher {
         return min(25, 8 + words * 0.08)
     }
 
+    /// - Parameter variant: which prompt to run. Defaults to the variant selected in Settings; the Prompt Test
+    ///   Lab passes each variant in turn so every variant runs through this exact production path.
     static func polish(raw: String, spokenCommands: Bool = true, style: WritingStyle = StyleStore.current,
-                       vocabulary: [String] = []) async -> Result {
+                       vocabulary: [String] = [], variant: ApplePromptVariant = .current) async -> Result {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             guard isAvailable else { return Result(text: nil, status: availabilityDescription) }
@@ -134,12 +139,14 @@ enum LLMPolisher {
             guard !chunks.isEmpty else { return Result(text: nil, status: "Nothing to clean.") }
 
             var outputs: [String] = []
+            var rawPieces: [String?] = []
             var aiParts = 0
             var problems: [String] = []
             var notes: [String] = []
             for (index, chunk) in chunks.enumerated() {
                 let piece = await polishPiece(chunk, spokenCommands: spokenCommands, style: style, vocabulary: vocabulary,
-                                              part: index + 1, of: chunks.count, depth: 0)
+                                              variant: variant, part: index + 1, of: chunks.count, depth: 0)
+                rawPieces.append(piece.raw)
                 if let text = piece.text {
                     outputs.append(text)
                     aiParts += 1
@@ -153,12 +160,16 @@ enum LLMPolisher {
                 return Result(text: nil, status: (problems.first ?? "Model failed") + ", used rules.")
             }
             let text = ChunkJoin.join(outputs.filter { !$0.isEmpty })
+            // The raw model output is only meaningful when every piece used the model; a piece that fell
+            // back to the rules has no model output, so the whole raw is nil then.
+            let raw: String? = rawPieces.count == chunks.count && !rawPieces.contains(nil)
+                ? ChunkJoin.join(rawPieces.compactMap { $0 }) : nil
             if chunks.count == 1 {
-                return Result(text: text, status: "Apple Intelligence (\(style.title)): \(notes.first ?? "ok").")
+                return Result(text: text, raw: raw, status: "Apple Intelligence (\(style.title)): \(notes.first ?? "ok").")
             }
             var status = "Apple Intelligence (\(style.title)) cleaned \(aiParts) of \(chunks.count) parts"
             if let first = problems.first { status += "; rules for the rest (\(first))" }
-            return Result(text: text, status: status + ".")
+            return Result(text: text, raw: raw, status: status + ".")
         }
         #endif
         return Result(text: nil, status: availabilityDescription)
@@ -167,10 +178,11 @@ enum LLMPolisher {
     #if canImport(FoundationModels)
     /// Runs the model on one input with a time limit.
     @available(iOS 26.0, *)
-    private static func runTimed(_ input: String, spokenCommands: Bool, style: WritingStyle, part: Int, of parts: Int,
-                                 seconds: Double) async -> Outcome {
+    private static func runTimed(_ input: String, spokenCommands: Bool, style: WritingStyle, variant: ApplePromptVariant,
+                                 part: Int, of parts: Int, seconds: Double) async -> Outcome {
         await withTaskGroup(of: Outcome.self) { group in
-            group.addTask { await runModel(input, spokenCommands: spokenCommands, style: style, part: part, of: parts) }
+            group.addTask { await runModel(input, spokenCommands: spokenCommands, style: style, variant: variant,
+                                           part: part, of: parts) }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 return .timedOut
@@ -186,9 +198,10 @@ enum LLMPolisher {
     /// that"), the model gets one more try on the rule-corrected text; after that the caller uses the rules.
     @available(iOS 26.0, *)
     private static func polishPiece(_ chunk: String, spokenCommands: Bool, style: WritingStyle, vocabulary: [String],
-                                    part: Int, of parts: Int, depth: Int) async -> Result {
+                                    variant: ApplePromptVariant, part: Int, of parts: Int, depth: Int) async -> Result {
         let seconds = timeout(for: chunk)
-        let outcome = await runTimed(chunk, spokenCommands: spokenCommands, style: style, part: part, of: parts, seconds: seconds)
+        let outcome = await runTimed(chunk, spokenCommands: spokenCommands, style: style, variant: variant,
+                                     part: part, of: parts, seconds: seconds)
         switch outcome {
         case .timedOut:
             return Result(text: nil, status: "model took longer than \(Int(seconds)) s")
@@ -199,7 +212,7 @@ enum LLMPolisher {
             var texts: [String] = []
             for half in halves {
                 let r = await polishPiece(half, spokenCommands: spokenCommands, style: style, vocabulary: vocabulary,
-                                          part: part, of: parts, depth: depth + 1)
+                                          variant: variant, part: part, of: parts, depth: depth + 1)
                 texts.append(r.text ?? TextPipeline.rules(half, spokenPunctuation: spokenCommands, vocabulary: vocabulary))
             }
             return Result(text: texts.joined(separator: " "), status: "ok (split to fit)")
@@ -211,7 +224,7 @@ enum LLMPolisher {
             var problem: String
             if let text = verdict.text {
                 guard let residue = PolishValidator.correctionResidue(in: text, reference: reference) else {
-                    return Result(text: text, status: verdict.reason)
+                    return Result(text: text, raw: text, status: verdict.reason)
                 }
                 problem = "left \"\(residue)\" in the text"
             } else {
@@ -219,11 +232,12 @@ enum LLMPolisher {
             }
             guard !reference.isEmpty else { return Result(text: nil, status: "model " + problem) }
             // Second try, from the text with the corrections already applied.
-            let again = await runTimed(reference, spokenCommands: spokenCommands, style: style, part: part, of: parts, seconds: seconds)
+            let again = await runTimed(reference, spokenCommands: spokenCommands, style: style, variant: variant,
+                                       part: part, of: parts, seconds: seconds)
             if case .text(let second) = again {
                 let v2 = PolishValidator.evaluate(second, original: reference, reference: reference)
                 if let text = v2.text, PolishValidator.correctionResidue(in: text, reference: reference) == nil {
-                    return Result(text: text, status: "ok on second try (first: " + problem + ")")
+                    return Result(text: text, raw: text, status: "ok on second try (first: " + problem + ")")
                 }
             }
             return Result(text: nil, status: "model " + problem + " (twice)")
@@ -240,9 +254,10 @@ enum LLMPolisher {
 
     #if canImport(FoundationModels)
     @available(iOS 26.0, *)
-    private static func runModel(_ raw: String, spokenCommands: Bool, style: WritingStyle, part: Int, of parts: Int) async -> Outcome {
+    private static func runModel(_ raw: String, spokenCommands: Bool, style: WritingStyle, variant: ApplePromptVariant,
+                                 part: Int, of parts: Int) async -> Outcome {
         // A fresh session per piece: no earlier text in the context window.
-        let session = LanguageModelSession(instructions: ApplePromptVariant.current.instructions)
+        let session = LanguageModelSession(instructions: variant.instructions)
         do {
             let response = try await session.respond(
                 to: PolishPrompt.prompt(for: raw, spokenCommands: spokenCommands, part: part, of: parts, tone: style.toneInstruction),
