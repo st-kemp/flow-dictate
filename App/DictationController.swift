@@ -599,13 +599,13 @@ final class DictationController: ObservableObject {
         // Fast path: both permissions are usually already granted, and each async request costs a daemon
         // round-trip on every session start — part of the 1–2 s first-tap delay. Only ask when not yet decided.
         if SFSpeechRecognizer.authorizationStatus() == .authorized,
-           AVAudioApplication.recordPermission == .granted {
+           AVAudioSession.sharedInstance().recordPermission == .granted {
             return true
         }
         let speech = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
         guard speech == .authorized else { return false }
-        return await AVAudioApplication.requestRecordPermission()
+        return await AVAudioSession.sharedInstance().requestRecordPermission()
     }
 }

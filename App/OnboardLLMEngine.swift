@@ -101,9 +101,13 @@ struct OnboardLLMEngine: CleanupEngine {
         }
         let joined = ChunkJoin.join(pieces)
         let text = PostPolish.finish(joined, paragraphs: true, fixQuestions: !TextPipeline.rawHasQuestion(request.raw))
-        let status = usedModel == chunks.count
-            ? "On-device model (" + (gpu ? "Metal" : "CPU") + ", " + String(format: "%.1f", seconds) + " s)."
-            : "On-device model for " + String(usedModel) + " of " + String(chunks.count) + " parts; rules for the rest (" + reasons.joined(separator: ", ") + ")."
+        let status: String
+        if usedModel == chunks.count {
+            let backend = gpu ? "Metal" : "CPU"
+            status = "On-device model (\(backend), \(String(format: "%.1f", seconds)) s)."
+        } else {
+            status = "On-device model for \(usedModel) of \(chunks.count) parts; rules for the rest (\(reasons.joined(separator: ", ")))."
+        }
         return EngineRun(engine: id, text: text, status: status, seconds: seconds, detail: detail)
     }
 
