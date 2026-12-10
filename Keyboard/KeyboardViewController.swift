@@ -28,11 +28,16 @@ final class KeyboardViewController: UIInputViewController {
     private var pendingSource = ""
     private var pendingAttempts = 0
     private var nextAttemptAt = Date.distantPast
+    /// True while an insert's async verification (~0.4 s) is still running: manual Insert taps wait for its outcome.
+    private var verifyingInsert = false
     /// After the keyboard asked to stop, look for a result until this time (covers a missed "finished" signal).
     private var awaitingResultUntil = Date.distantPast
     private var seenProcessing = false
     private var lastPasteboardChange = -1
     private var cachedPasteboardResult: HandoffEntry?
+    private var lastPasteboardReadAt = Date.distantPast
+    /// Bounded re-reads of an empty clipboard while a result is expected (a read can race the app's background write).
+    private var clipboardEmptyRereads = 0
     private let insertButton = UIButton(type: .system)
 
     private var layer: Layer = .letters
@@ -55,7 +60,9 @@ final class KeyboardViewController: UIInputViewController {
     private var shiftButton: UIButton?
 
     private static let consumedKey = "fd.consumedIDs"
-    private static let freshWindow: TimeInterval = 180
+    /// A result stays insertable for 15 minutes: the app may only switch back to the host app minutes after
+    /// recording started (manual swipe-back), and the result must still insert then.
+    private static let freshWindow: TimeInterval = 900
 
     private static let keyColor = UIColor(white: 0.27, alpha: 1)
     private static let specialKeyColor = UIColor(white: 0.17, alpha: 1)
@@ -183,15 +190,28 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// Results the keyboard can see: the App Group (per-result files and the legacy app.json), plus the marked
-    /// clipboard when Full Access is on. The clipboard is only read when its change count moved, because reading its
-    /// content can show the iOS paste prompt.
-    private func availableResults() -> [(entry: HandoffEntry, source: String)] {
+    /// clipboard when Full Access is on. Under free signing there is no App Group at all, so the clipboard is the
+    /// only channel: it is checked on every call (the poll, viewWillAppear, the finished signal, textDidChange),
+    /// not just when a signal arrives. The clipboard content itself is only read when its change count moved,
+    /// because reading it can show the iOS paste prompt — except for a bounded re-read while a result is expected
+    /// (see below), and a forced fresh read for the user-tapped "Insert last result".
+    private func availableResults(forcePasteboardRead: Bool = false) -> [(entry: HandoffEntry, source: String)] {
         var out = store.recent().map { (entry: $0, source: "shared store") }
         if hasFullAccess {
             let change = PasteboardHandoff.changeCount
-            if change != lastPasteboardChange {
+            let changed = change != lastPasteboardChange
+            // Re-read while a result is expected (a dictation just finished) if the last read found nothing: a
+            // read can race the app's background write, and a stale nil must not silently drop the fresh result.
+            // Bounded to 10 re-reads per clipboard content and throttled to 1 s.
+            let expectResult = Date() < awaitingResultUntil
+            let rereadEmpty = cachedPasteboardResult == nil && expectResult
+                && Date().timeIntervalSince(lastPasteboardReadAt) >= 1.0 && clipboardEmptyRereads < 10
+            if forcePasteboardRead || changed || rereadEmpty {
+                if changed { clipboardEmptyRereads = 0 }
                 lastPasteboardChange = change
+                lastPasteboardReadAt = Date()
                 cachedPasteboardResult = PasteboardHandoff.read()
+                if cachedPasteboardResult == nil { clipboardEmptyRereads += 1 } else { clipboardEmptyRereads = 0 }
             }
             if let pb = cachedPasteboardResult, !out.contains(where: { $0.entry.id == pb.id }) {
                 out.append((entry: pb, source: "clipboard"))
@@ -200,16 +220,32 @@ final class KeyboardViewController: UIInputViewController {
         return out.sorted { $0.entry.date > $1.entry.date }
     }
 
+    /// What the clipboard channel looked like when a result went missing, for the keyboard diagnostics events.
+    private func clipboardDiagnosticDetail() -> String {
+        let shared = store.isShared ? "shared store ok" : "no shared container"
+        guard hasFullAccess else { return shared + ", Full Access off so the clipboard can't be read" }
+        if let pb = cachedPasteboardResult {
+            return shared + ", clipboard holds an unpicked result (" + String(pb.text.count) + " chars) — it wasn't picked up"
+        }
+        let lastRead = lastPasteboardReadAt == .distantPast
+            ? "never read"
+            : Diagnostics.format(Date().timeIntervalSince(lastPasteboardReadAt)) + " ago"
+        return shared + ", clipboard: no Flow Dictate result (changeCount " + String(PasteboardHandoff.changeCount)
+            + ", last read " + lastRead + ")"
+    }
+
     /// Finds a fresh result that hasn't been inserted and tries to insert it. Called from the "finished" signal, the
     /// 0.5 s poll, viewWillAppear and textDidChange, so a missed signal or a late write doesn't lose the result.
+    /// The clipboard is checked on every call (availableResults), because under free signing it is the only channel.
     private func checkForResult(trigger: String) {
         let state = effectiveState
         if state == .recording || state == .processing {
             awaitingResultUntil = Date().addingTimeInterval(180)
             if state == .processing { seenProcessing = true }
         }
+        let results = availableResults()
         if pendingResult == nil {
-            for c in availableResults() where c.entry.age < Self.freshWindow && c.entry.age > -5 && !isConsumed(c.entry.id) {
+            for c in results where c.entry.age < Self.freshWindow && c.entry.age > -5 && !isConsumed(c.entry.id) {
                 pendingResult = c.entry
                 pendingSource = c.source
                 pendingAttempts = 0
@@ -217,6 +253,16 @@ final class KeyboardViewController: UIInputViewController {
                 KeyboardEventLog.record("result found", detail: c.source + ", via " + trigger)
                 break
             }
+        } else if let pending = pendingResult,
+                  let newer = results.first(where: { $0.entry.date > pending.date && $0.entry.age < Self.freshWindow && $0.entry.age > -5 && !isConsumed($0.entry.id) }) {
+            // A newer dictation arrived while the old result was still pending (e.g. an unverified insert in a
+            // field that never reports content). The old one stays unconsumed; the fresh one takes over
+            // auto-insert instead of being silently dropped.
+            pendingResult = newer.entry
+            pendingSource = newer.source
+            pendingAttempts = 0
+            nextAttemptAt = .distantPast
+            KeyboardEventLog.record("newer result superseded pending", detail: newer.source + ", via " + trigger)
         }
         guard let pending = pendingResult else {
             updateInsertButton()
@@ -227,7 +273,7 @@ final class KeyboardViewController: UIInputViewController {
                     awaitingResultUntil = .distantPast
                     flash(store.isShared ? "No result received. Menu › Insert last, or copy it in Flow Dictate."
                                          : "No shared storage with the app. Copy the result in Flow Dictate.", seconds: 6)
-                    KeyboardEventLog.record("processing ended without a result", detail: store.isShared ? "shared store ok" : "no shared container")
+                    KeyboardEventLog.record("processing ended without a result", detail: clipboardDiagnosticDetail())
                 }
             }
             return
@@ -239,33 +285,42 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// Inserts and checks that the text reached the field (documentContextBeforeInput). Unconfirmed results stay
-    /// pending behind a visible "Insert" button.
+    /// pending behind a visible "Insert" button — they are never marked consumed on an unverified outcome.
     private func attemptInsert(_ entry: HandoffEntry, manual: Bool) {
         pendingAttempts += 1
-        let outcome = insert(entry.text)
-        switch outcome {
-        case .confirmed:
-            finishPending(entry, note: "inserted")
-            insertedUntil = Date().addingTimeInterval(2.5)
-            if !entry.note.isEmpty { transientMessage = ("Inserted · " + entry.note, Date().addingTimeInterval(6)) }
-            KeyboardEventLog.record("inserted", detail: pendingSource + (manual ? ", manual" : ", attempt " + String(pendingAttempts)))
-        case .unverified:
-            // Some text fields don't report their content; assume it worked rather than risk a duplicate.
-            finishPending(entry, note: "inserted (not verifiable)")
-            insertedUntil = Date().addingTimeInterval(2.5)
-            if !entry.note.isEmpty { transientMessage = ("Inserted · " + entry.note, Date().addingTimeInterval(6)) }
-            KeyboardEventLog.record("inserted, field content not readable", detail: pendingSource)
-        case .notInserted:
-            nextAttemptAt = Date().addingTimeInterval(1.0)
-            if pendingAttempts == 1 || manual {
-                KeyboardEventLog.record("insert did not reach the field", detail: "attempt " + String(pendingAttempts))
+        // Block re-entrant attempts until the async verification (~0.4 s) has run; checkForResult's
+        // nextAttemptAt guard does the blocking, and verifyingInsert blocks manual taps.
+        nextAttemptAt = Date().addingTimeInterval(0.6)
+        verifyingInsert = true
+        insert(entry.text) { [weak self] outcome in
+            guard let self else { return }
+            self.verifyingInsert = false
+            guard self.pendingResult?.id == entry.id else { return }
+            switch outcome {
+            case .confirmed:
+                self.finishPending(entry, note: "inserted")
+                self.insertedUntil = Date().addingTimeInterval(2.5)
+                if !entry.note.isEmpty { self.transientMessage = ("Inserted · " + entry.note, Date().addingTimeInterval(6)) }
+                KeyboardEventLog.record("inserted", detail: self.pendingSource + (manual ? ", manual" : ", attempt " + String(self.pendingAttempts)))
+            case .unverified:
+                // The field never reported its content, so the text may or may not be in the field. Never mark
+                // it consumed and never auto-retry (a retry could duplicate it): it stays pending behind the
+                // Insert button, and the user taps it only if the text isn't there.
+                self.nextAttemptAt = .distantFuture
+                self.transientMessage = ("Couldn't confirm the insert · tap Insert if the text isn't there", Date().addingTimeInterval(30))
+                KeyboardEventLog.record("insert unverified, kept pending", detail: self.pendingSource)
+            case .notInserted:
+                self.nextAttemptAt = Date().addingTimeInterval(1.0)
+                if self.pendingAttempts == 1 || manual {
+                    KeyboardEventLog.record("insert did not reach the field", detail: "attempt " + String(self.pendingAttempts))
+                }
+                if self.pendingAttempts >= 3 || manual {
+                    self.transientMessage = ("Result ready · tap Insert", Date().addingTimeInterval(30))
+                }
             }
-            if pendingAttempts >= 3 || manual {
-                transientMessage = ("Result ready · tap Insert", Date().addingTimeInterval(30))
-            }
+            self.updateInsertButton()
+            self.refreshState(force: true)
         }
-        updateInsertButton()
-        refreshState(force: true)
     }
 
     private func finishPending(_ entry: HandoffEntry, note: String) {
@@ -277,6 +332,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func insertButtonTapped() {
+        guard !verifyingInsert else { return } // an insert is being verified; its outcome decides what happens
         if let pending = pendingResult {
             attemptInsert(pending, manual: true)
             return
@@ -290,17 +346,37 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func insertLast() {
-        let candidate = pendingResult ?? availableResults().first?.entry
+        guard !verifyingInsert else { return } // an insert is being verified; don't insert the same text twice
+        // Force a fresh clipboard read: this is a user-tapped action, and a stale cached nil must not hide a
+        // result that is sitting on the clipboard right now.
+        let candidate = pendingResult ?? availableResults(forcePasteboardRead: true).first?.entry
         if let entry = candidate {
             pendingResult = entry
-            let outcome = insert(entry.text)
-            markConsumed(entry.id)
-            pendingResult = nil
-            updateInsertButton()
-            flash(outcome == .notInserted ? "Couldn't insert here. Copy it in Flow Dictate." : "Inserted last dictation", seconds: 3)
-            KeyboardEventLog.record("insert last", detail: String(describing: outcome))
+            verifyingInsert = true
+            insert(entry.text) { [weak self] outcome in
+                guard let self else { return }
+                self.verifyingInsert = false
+                switch outcome {
+                case .confirmed:
+                    self.markConsumed(entry.id)
+                    self.pendingResult = nil
+                    self.flash("Inserted last dictation", seconds: 3)
+                case .unverified:
+                    // Don't consume: the text may not be in the field. It stays pending behind the Insert
+                    // button (make sure the button shows even for a result found fresh here).
+                    self.pendingAttempts = max(self.pendingAttempts, 1)
+                    self.nextAttemptAt = .distantFuture
+                    self.flash("Couldn't confirm the insert · tap Insert if the text isn't there", seconds: 3)
+                case .notInserted:
+                    // Don't consume either; keep it pending so the button / auto-retry can try again.
+                    self.pendingAttempts = max(self.pendingAttempts, 1)
+                    self.flash("Couldn't insert here. Copy it in Flow Dictate.", seconds: 3)
+                }
+                self.updateInsertButton()
+                KeyboardEventLog.record("insert last", detail: String(describing: outcome))
+            }
         } else if hasFullAccess, let text = UIPasteboard.general.string, !text.isEmpty {
-            insert(text)
+            insert(text) { _ in }
             flash("Inserted from clipboard", seconds: 2)
         } else {
             flash(store.isShared ? "Nothing to insert yet" : "No shared storage: copy the result in Flow Dictate", seconds: 3)
@@ -316,13 +392,19 @@ final class KeyboardViewController: UIInputViewController {
         guard !ids.contains(id) else { return }
         ids.append(id)
         UserDefaults.standard.set(Array(ids.suffix(50)), forKey: Self.consumedKey)
+        // Tell the app this result reached the field, so it can hide the manual Copy fallback. Bare signal:
+        // Darwin notifications carry no payload, so the app marks its latest result confirmed.
+        DarwinNotifier.post(DarwinName.resultConsumed)
     }
 
     private enum InsertOutcome { case confirmed, unverified, notInserted }
 
-    /// Inserts the text (with a leading space if needed) and checks the field content afterwards.
-    @discardableResult
-    private func insert(_ text: String) -> InsertOutcome {
+    /// Inserts the text (with a leading space if needed) and checks the field content afterwards. The check is
+    /// asynchronous: documentContextBeforeInput is re-read ~0.4 s later, after textDidChange has refreshed the
+    /// snapshot, so a stale snapshot taken right after insertText can't fake a failure. `.unverified` means the
+    /// field never reported its content (nil context, or the proxy isn't connected) — the caller must not treat
+    /// that as inserted.
+    private func insert(_ text: String, completion: @escaping (InsertOutcome) -> Void) {
         let proxy = textDocumentProxy
         let before = proxy.documentContextBeforeInput
         var toInsert = text
@@ -330,13 +412,20 @@ final class KeyboardViewController: UIInputViewController {
             toInsert = " " + text
         }
         proxy.insertText(toInsert)
-        guard let after = proxy.documentContextBeforeInput else { return .unverified }
-        if let before, after == before { return .notInserted }
-        let tail = String(text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(12))
-        if tail.isEmpty { return .unverified }
-        // The context window can be truncated or rewritten (autocorrect, web views): a changed field with the tail
-        // not found is trusted rather than inserted again (duplicates were worse than a missed verification).
-        return after.contains(tail) ? .confirmed : .unverified
+        let beforeSnapshot = before
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            guard let after = self.textDocumentProxy.documentContextBeforeInput else {
+                completion(.unverified)
+                return
+            }
+            if let beforeSnapshot, after == beforeSnapshot { completion(.notInserted); return }
+            let tail = String(text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(12))
+            if tail.isEmpty { completion(.unverified); return }
+            // The context window can be truncated or rewritten (autocorrect, web views): a changed field with the tail
+            // not found is trusted rather than inserted again (duplicates were worse than a missed verification).
+            completion(after.contains(tail) ? .confirmed : .unverified)
+        }
     }
 
     // MARK: - State display
@@ -401,6 +490,13 @@ final class KeyboardViewController: UIInputViewController {
         }
         if let message = transientMessage {
             if Date() < message.until { text = message.text } else { transientMessage = nil }
+        }
+        // No shared App Group means results have no channel to the keyboard (the clipboard fallback needs Full
+        // Access and is easily lost): say so on the status line instead of silently never inserting. Kept out of
+        // the recording / processing states and the "Inserted ✓" moment, so it never hides what the user is doing.
+        if !store.isShared, transientMessage == nil, Date() >= insertedUntil,
+           state != .recording, state != .processing {
+            text = "No shared container — auto-insert can't work, use Copy in the app"
         }
         // A dot before the text shows a live session: green when idle, red while recording.
         if state != .none {

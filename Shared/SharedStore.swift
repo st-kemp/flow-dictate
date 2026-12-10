@@ -209,6 +209,11 @@ struct HandoffStore {
 #if canImport(UIKit)
 /// Clipboard fallback for when the App Group isn't shared: the app puts the text on the clipboard together with a
 /// private marker (result id + time), so the keyboard only auto-inserts a fresh result it hasn't inserted yet.
+///
+/// Background warning: iOS silently drops pasteboard writes from a process that isn't in the foreground — no error,
+/// changeCount doesn't move (measured on-device and documented since iOS 9; a background task assertion does not
+/// help, because the gate is foreground state, not suspension). So a write issued while the app is backgrounded
+/// (the normal keyboard-driven case) is expected to fail, and the caller must verify and record exactly how.
 enum PasteboardHandoff {
     static let markerType = "com.stephenkemp.flowdictate.result-marker"
 
@@ -218,6 +223,55 @@ enum PasteboardHandoff {
             "public.utf8-plain-text": text,
             markerType: Data(marker.utf8),
         ]])
+    }
+
+    /// The outcome of a verified clipboard write, for Diagnostics (see DictationController.lastHandoffReport).
+    struct WriteReport {
+        var changedCount: Bool
+        var stringMatches: Bool
+        var markerPresent: Bool
+        /// Exact failure mode, nil on success.
+        var failure: String?
+
+        var succeeded: Bool { changedCount && stringMatches && markerPresent }
+
+        var summary: String {
+            if succeeded { return "changed the clipboard, string + marker verified" }
+            return "did NOT change the clipboard (" + (failure ?? "unknown failure") + ")"
+        }
+    }
+
+    /// Writes the result and verifies it landed. setItems itself is non-throwing, so a "throw" isn't an
+    /// observable mode; the three observable modes are changeCount unchanged, string mismatch, marker missing.
+    @discardableResult
+    static func writeVerified(text: String, id: String) -> WriteReport {
+        let before = UIPasteboard.general.changeCount
+        write(text: text, id: id)
+        return verify(text: text, before: before)
+    }
+
+    /// Checks the clipboard after a write: changeCount moved, the string reads back equal, the marker is present.
+    /// The string/marker checks only run when changeCount moved — when the write was dropped there is nothing to
+    /// read back, and a background read returns nil anyway.
+    static func verify(text: String, before: Int) -> WriteReport {
+        let after = UIPasteboard.general.changeCount
+        guard after != before else {
+            return WriteReport(changedCount: false, stringMatches: false, markerPresent: false,
+                               failure: "changeCount unchanged (\(before)→\(after)) — iOS drops pasteboard writes while the app is backgrounded")
+        }
+        let readBack = UIPasteboard.general.string
+        let stringMatches = readBack == text
+        let markerPresent = hasMarker
+        if !stringMatches {
+            return WriteReport(changedCount: true, stringMatches: false, markerPresent: markerPresent,
+                               failure: "changeCount moved but clipboard string differs (read back "
+                                   + (readBack.map { String($0.count) + " chars" } ?? "nil") + ")")
+        }
+        if !markerPresent {
+            return WriteReport(changedCount: true, stringMatches: true, markerPresent: false,
+                               failure: "string landed but result marker missing")
+        }
+        return WriteReport(changedCount: true, stringMatches: true, markerPresent: true, failure: nil)
     }
 
     /// Changes whenever anything is copied; lets the keyboard skip pasteboard reads (which can show the paste banner).

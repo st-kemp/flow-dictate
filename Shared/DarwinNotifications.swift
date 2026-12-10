@@ -1,7 +1,12 @@
 import Foundation
 
-/// Cross-process signals between app and keyboard. They carry no data; data goes through the App Group or the
-/// clipboard. State and style are encoded in the names themselves so they still work when there is no App Group.
+/// Cross-process signals between app and keyboard. They carry no data — the Darwin center ignores userInfo
+/// (CFNotificationCenter.h: for this center "userInfo cannot be passed in the notification"), so a signal is a
+/// bare name and data goes through the App Group or the clipboard. State and style are encoded in the names
+/// themselves so they still work when there is no App Group. Note the clipboard write only lands while the app
+/// is foreground: iOS silently drops background pasteboard writes, so a backgrounded app cannot push text to the
+/// keyboard — the latest result is persisted locally (LatestResultStore) and the keyboard picks it up from the
+/// clipboard only once the app has written it while foreground.
 enum DarwinName {
     private static let prefix = "com.stephenkemp.flowdictate."  // fixed: must match in both processes whatever the signing does
 
@@ -17,6 +22,8 @@ enum DarwinName {
     /// Diagnostics: app asks the keyboard to answer.
     static let keyboardPing = prefix + "kbping"
     static let keyboardPong = prefix + "kbpong"
+    /// Keyboard confirms a result reached the field (bare signal: the app marks its latest result confirmed).
+    static let resultConsumed = prefix + "result.consumed"
 
     static func style(_ raw: String) -> String { prefix + "style." + raw }
 }

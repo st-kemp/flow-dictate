@@ -9,6 +9,9 @@ struct ContentView: View {
     @State private var tryText = ""
     @State private var style = StyleStore.current
     @State private var showRaw = false
+    /// The latest persisted result (LatestResultStore), for the manual Copy fallback.
+    @State private var latestResult: LatestResultStore.Entry?
+    @State private var copiedFallback = false
     @AppStorage("onboardedV4") private var onboardedV4 = false
     @State private var showOnboarding = false
 
@@ -19,6 +22,7 @@ struct ContentView: View {
                     transcript
                     recordButton
                     sessionBar
+                    copyFallback
                     tryField
                     if let message = dictation.errorMessage {
                         Label(message, systemImage: "exclamationmark.triangle")
@@ -37,7 +41,12 @@ struct ContentView: View {
             .navigationTitle("Flow Dictate")
         }
         .onChange(of: dictation.finalText) { _, _ in copied = false }
+        .onChange(of: dictation.resultCounter) { _, _ in
+            latestResult = LatestResultStore.load()
+            copiedFallback = false
+        }
         .onAppear {
+            latestResult = LatestResultStore.load()
             #if !targetEnvironment(simulator)
             // Once, on the first launch of v4: offer the onboard model download (not in the Simulator, which has no
             // llama.cpp, and not during the self test).
@@ -143,6 +152,44 @@ struct ContentView: View {
                         .font(.caption)
                 }
             }
+        }
+    }
+
+    /// Manual fallback only, NOT the goal: the keyboard normally inserts the cleaned text itself. Shown when a
+    /// fresh result exists that the keyboard has not confirmed inserting, and the on-screen transcript doesn't
+    /// already show it (e.g. the app was reopened after a backgrounded dictation whose clipboard write iOS
+    /// dropped). Copies with the result marker, so the keyboard can still auto-insert it when you switch back.
+    @ViewBuilder
+    private var copyFallback: some View {
+        if let result = latestResult, result.age < 900,
+           result.id != dictation.lastConfirmedInsertedID,
+           dictation.finalText.isEmpty || dictation.finalText != result.text {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Cleaned text ready — it didn't reach the keyboard yet", systemImage: "exclamationmark.triangle.fill")
+                    .font(.headline)
+                    .foregroundStyle(Color.orange)
+                Text(result.text)
+                    .font(.callout)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                Button {
+                    PasteboardHandoff.write(text: result.text, id: result.id)
+                    copiedFallback = true
+                } label: {
+                    Label(copiedFallback ? "Copied — switch back and it should insert, or paste" : "Copy cleaned text",
+                          systemImage: "doc.on.doc.fill")
+                        .font(.title3.bold())
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("copyCleanedText")
+                Text("Fallback only — the keyboard normally inserts this itself. If it keeps failing, check Diagnostics.")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
         }
     }
 

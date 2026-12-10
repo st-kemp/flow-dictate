@@ -8,13 +8,50 @@ enum DictationError: LocalizedError {
     var errorDescription: String? { "No microphone input is available." }
 }
 
+/// The latest cleaned dictation result, persisted in the app's own Documents folder (not the App Group) at
+/// handoff time, whatever the app state. File I/O works while backgrounded; the pasteboard doesn't (iOS drops
+/// background pasteboard writes) and there is no App Group under free signing — so this file is the source of
+/// truth a result is never lost to: the manual Copy fallback reads it, and any future channel can re-deliver it.
+enum LatestResultStore {
+    struct Entry: Codable, Equatable {
+        let id: String
+        let text: String
+        let date: Date
+        let note: String
+        var age: TimeInterval { Date().timeIntervalSince(date) }
+    }
+
+    private static var fileURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("latest-result.json")
+    }
+
+    static func save(id: String, text: String, note: String) {
+        let entry = Entry(id: id, text: text, date: Date(), note: note)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(entry) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    static func load() -> Entry? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(Entry.self, from: data)
+    }
+}
+
 /// Live dictation in sessions.
 ///
 /// A session keeps the microphone engine running with the audio session active (UIBackgroundModes = audio), so the
 /// app stays alive in the background. While a session is active the keyboard starts and stops recording with Darwin
 /// notifications, without leaving the app the user is typing in. The app answers the keyboard's ping with its state, so
 /// the keyboard knows a session is alive even when the App Group isn't shared (free signing). Each result goes to the
-/// App Group (HandoffStore) and the clipboard with a marker, then dictationFinished tells the keyboard to insert it.
+/// App Group (HandoffStore) and — best-effort — the clipboard with a marker, then dictationFinished tells the keyboard
+/// to insert it. The clipboard write only lands while the app is foreground (iOS silently drops background pasteboard
+/// writes), so a backgrounded delivery relies on the result already being persisted (LatestResultStore) and the user
+/// copying it from the app, or the keyboard picking it up from the clipboard once the app has written it foreground.
 ///
 /// Speech recognition is a SpeechEngine (Apple Speech now) and cleanup a CleanupEngine, both chosen in Settings.
 @MainActor
@@ -53,12 +90,21 @@ final class DictationController: ObservableObject {
     @Published private(set) var sessionEndsAt: Date?
     @Published var errorMessage: String?
 
+    /// The host app to return to after a keyboard-initiated dictation (set when the keyboard opens the app, so the
+    /// return can be retried once the result is delivered).
+    private var pendingHostHint: String?
+    private var pendingHostOpenedAt: Date?
+
     /// Shown instead of the home screen when the keyboard opened the app ("Recording started — returning…").
     @Published var showHandoff = false
     @Published private(set) var handoffMessage = "Recording started — returning…"
     @Published private(set) var handoffReturned = false
     @Published private(set) var lastReturnReport = "No automatic return attempted yet."
     @Published private(set) var keyboardPingResult = "Not tested yet."
+
+    /// The id of the last result the keyboard confirmed inserting (via Darwin), so the app can hide the manual
+    /// Copy fallback once the result is known to be in the field.
+    @Published private(set) var lastConfirmedInsertedID: String?
 
     /// The Test Lab turns this off so its recordings don't go to the keyboard, clipboard or History.
     var deliversResults = true
@@ -84,6 +130,7 @@ final class DictationController: ObservableObject {
 
     init() {
         store.setState(.none)
+        lastConfirmedInsertedID = UserDefaults.standard.string(forKey: "fd.lastInsertedID")
         observers = [
             DarwinObserver(name: DarwinName.startRequested) { [weak self] in
                 Task { @MainActor in await self?.startListening() }
@@ -93,6 +140,12 @@ final class DictationController: ObservableObject {
             },
             DarwinObserver(name: DarwinName.endSessionRequested) { [weak self] in
                 Task { @MainActor in await self?.endSession() }
+            },
+            // The keyboard confirms a result reached the field. The signal carries no id (Darwin notifications
+            // have no payload), so the latest persisted result is the confirmed one — the keyboard always
+            // inserts newest-first.
+            DarwinObserver(name: DarwinName.resultConsumed) { [weak self] in
+                Task { @MainActor in self?.markResultConfirmedInserted() }
             },
             // The keyboard asks "is a session alive?" and gets the answer in the notification name itself.
             DarwinObserver(name: DarwinName.ping) { [weak self] in
@@ -147,6 +200,8 @@ final class DictationController: ObservableObject {
                 handoffMessage = "Recording started — returning…"
                 handoffReturned = false
                 showHandoff = true
+                pendingHostHint = value("host")
+                pendingHostOpenedAt = openedAt
             }
             Task {
                 await startListening()
@@ -294,13 +349,23 @@ final class DictationController: ObservableObject {
             errorMessage = "Didn't catch anything. Try again."
         } else if deliversResults {
             let id = store.save(result.text, note: lastFallbackNote)
-            let pbBefore = UIPasteboard.general.changeCount
-            PasteboardHandoff.write(text: result.text, id: id)
-            let pbChanged = UIPasteboard.general.changeCount != pbBefore
+            // Persist first: file I/O works whatever the app state, and this is the record the result is
+            // never lost to — the clipboard write below is expected to fail while backgrounded.
+            LatestResultStore.save(id: id, text: result.text, note: lastFallbackNote)
+            var clipReport = PasteboardHandoff.writeVerified(text: result.text, id: id)
+            var clipRetried = false
+            if !clipReport.succeeded {
+                // One retry: covers the write racing the app's move to the background. A retry while still
+                // backgrounded is expected to fail the same way — iOS drops background pasteboard writes
+                // (foreground gate, not suspension) — so a failed retry is diagnostic, not a fix.
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                clipReport = PasteboardHandoff.writeVerified(text: result.text, id: id)
+                clipRetried = true
+            }
             let appState = UIApplication.shared.applicationState
             lastHandoffReport = "shared container: " + (SharedContainer.resolved.isShared ? "yes" : "NO")
                 + ", result file: " + (HandoffStore.lastResultFileWritten ? "written" : "NOT written")
-                + ", clipboard write: " + (pbChanged ? "changed the clipboard" : "did NOT change the clipboard")
+                + ", clipboard write: " + clipReport.summary + (clipRetried ? " (retried once)" : "")
                 + ", app " + (appState == .active ? "in foreground" : "in background")
                 + ", cleanup " + String(format: "%.1f s", lastCleanupSeconds) + " (" + result.engine + ")"
             HistoryStore.append(HistoryEntry(id: id, date: Date(), text: result.text, raw: raw,
@@ -310,7 +375,20 @@ final class DictationController: ObservableObject {
         phase = engine.isRunning ? .ready : .idle
         if phase == .ready { extendSession() }
         publishState()
+        // Bare signal on purpose: Darwin notifications carry no payload (the center ignores userInfo), so the
+        // text cannot ride along — the keyboard reads it from the App Group or the clipboard when the app has
+        // managed to write it, and from the persisted latest result via the app's Copy fallback.
         if deliversResults { DarwinNotifier.post(DarwinName.dictationFinished) }
+        // Keyboard-initiated dictation: try returning to the host app again now that the result is delivered.
+        // The first attempt (at recording start) often fails because the app has only just come to the foreground;
+        // by now the host is known and the app can switch away cleanly. Skipped when the first attempt already
+        // worked (showHandoff is dismissed as the app backgrounds) or the session has ended.
+        if showHandoff, !handoffReturned, phase == .ready, let openedAt = pendingHostOpenedAt {
+            let hint = pendingHostHint
+            pendingHostHint = nil
+            pendingHostOpenedAt = nil
+            await returnToHost(hint: hint, openedAt: openedAt)
+        }
         resultCounter += 1
     }
 
@@ -320,6 +398,9 @@ final class DictationController: ObservableObject {
         sessionEndsAt = nil
         DictationSessionFlag.isActive = false
         OnboardLLMEngine.keyboardSession = false
+        // A later dictation must not return to this session's host app.
+        pendingHostHint = nil
+        pendingHostOpenedAt = nil
         teardownAudio()
         // Free the model's memory (about 1.2 GB) with the session; it reloads on the next one.
         Task { await LlamaRunner.shared.unload() }
@@ -328,6 +409,13 @@ final class DictationController: ObservableObject {
     // MARK: - Return to the host app
 
     func dismissHandoff() { showHandoff = false }
+
+    /// The keyboard confirmed a result reached the field: remember which one, so the manual Copy fallback hides.
+    private func markResultConfirmedInserted() {
+        guard let id = LatestResultStore.load()?.id else { return }
+        lastConfirmedInsertedID = id
+        UserDefaults.standard.set(id, forKey: "fd.lastInsertedID")
+    }
 
     private func returnToHost(hint: String?, openedAt: Date) async {
         guard phase == .listening || phase == .ready || phase == .processing else {
