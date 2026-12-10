@@ -12,13 +12,14 @@ struct SettingsView: View {
     @AppStorage(Prefs.saveAudio) private var saveAudio = false
     @AppStorage(Prefs.cleanupEngine) private var cleanupEngine = CleanupEngines.defaultID
     @AppStorage(Prefs.appleChunkSize) private var appleChunkSize = AppleChunkSize.standard.rawValue
+    @AppStorage(Prefs.applePromptVariant) private var applePromptVariant = ApplePromptVariant.detailedV2.rawValue
     @AppStorage(Prefs.speechEngine) private var speechEngine = SpeechEngines.defaultID
 
     private var cleanupFooter: String {
         let onboard: String = CleanupEngines.onboardLLM.isAvailable ? "ready." : CleanupEngines.onboardLLM.unavailableReason
         let apple: String = LLMPolisher.availabilityDescription
         return "On-device model: " + onboard + " Apple Intelligence: " + apple + " Test Lab always runs every engine. " +
-            "The chunk size only applies when the engine is Apple Intelligence."
+            "The chunk size and prompt only apply when the engine is Apple Intelligence; the prompt variants are for A/B testing the same dictations."
     }
 
     /// The Qwen model picker only does anything when the on-device engine is selected; Apple Intelligence uses
@@ -60,6 +61,12 @@ struct SettingsView: View {
                 Picker("Apple Intelligence chunk size", selection: $appleChunkSize) {
                     ForEach(AppleChunkSize.allCases, id: \.self) { size in
                         Text(size.title).tag(size.rawValue)
+                    }
+                }
+                .disabled(cleanupEngine != CleanupEngines.appleFM.id)
+                Picker("Apple Intelligence prompt", selection: $applePromptVariant) {
+                    ForEach(ApplePromptVariant.allCases, id: \.self) { variant in
+                        Text(variant.title).tag(variant.rawValue)
                     }
                 }
                 .disabled(cleanupEngine != CleanupEngines.appleFM.id)

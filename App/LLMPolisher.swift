@@ -43,6 +43,38 @@ enum AppleChunkSize: String, CaseIterable {
     }
 }
 
+/// Apple Intelligence cleanup prompt, chosen in Settings > Cleanup. The default is the detailed v2 prompt;
+/// variants 1–5 are Stephen's A/B-test prompts, used verbatim. Only applies when the engine is Apple Intelligence.
+enum ApplePromptVariant: String, CaseIterable {
+    case detailedV2, strongLists, paragraphClarity, correctionMishearing, naturalFlow, explicitIntent
+
+    var title: String {
+        switch self {
+        case .detailedV2: return "Detailed v2 (default)"
+        case .strongLists: return "Strong list detection"
+        case .paragraphClarity: return "Paragraph & clarity"
+        case .correctionMishearing: return "Correction & mishearing"
+        case .naturalFlow: return "Natural flow"
+        case .explicitIntent: return "Explicit intent & lists"
+        }
+    }
+
+    var instructions: String {
+        switch self {
+        case .detailedV2: return PolishPrompt.instructions
+        case .strongLists: return PolishPrompt.variantStrongLists
+        case .paragraphClarity: return PolishPrompt.variantParagraphClarity
+        case .correctionMishearing: return PolishPrompt.variantCorrectionMishearing
+        case .naturalFlow: return PolishPrompt.variantNaturalFlow
+        case .explicitIntent: return PolishPrompt.variantExplicitIntent
+        }
+    }
+
+    static var current: ApplePromptVariant {
+        ApplePromptVariant(rawValue: Prefs.string(Prefs.applePromptVariant, default: detailedV2.rawValue)) ?? .detailedV2
+    }
+}
+
 /// Main cleanup on iOS 26 with Apple Intelligence: Apple's on-device Foundation Model rewrites the RAW transcript
 /// (fillers, self-corrections, punctuation, paragraphs, lists, tone).
 ///
@@ -208,7 +240,7 @@ enum LLMPolisher {
     @available(iOS 26.0, *)
     private static func runModel(_ raw: String, spokenCommands: Bool, style: WritingStyle, part: Int, of parts: Int) async -> Outcome {
         // A fresh session per piece: no earlier text in the context window.
-        let session = LanguageModelSession(instructions: PolishPrompt.instructions)
+        let session = LanguageModelSession(instructions: ApplePromptVariant.current.instructions)
         do {
             let response = try await session.respond(
                 to: PolishPrompt.prompt(for: raw, spokenCommands: spokenCommands, part: part, of: parts, tone: style.toneInstruction),
