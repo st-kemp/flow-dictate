@@ -125,10 +125,10 @@ final class CustomPromptStore: ObservableObject {
 
     func delete(_ prompt: CustomPrompt) {
         prompts.removeAll { $0.id == prompt.id }
-        // If the deleted prompt was the active cleanup prompt, fall back to Detailed v2 so the
+        // If the deleted prompt was the active cleanup prompt, fall back to Compact so the
         // stored selection never points at a prompt that no longer exists.
         if Prefs.string(Prefs.applePromptVariant, default: "") == "custom:" + prompt.id.uuidString {
-            UserDefaults.standard.set(ApplePromptVariant.detailedV2.rawValue, forKey: Prefs.applePromptVariant)
+            UserDefaults.standard.set(ApplePromptVariant.compact.rawValue, forKey: Prefs.applePromptVariant)
         }
     }
 
@@ -203,18 +203,18 @@ final class CustomPromptStore: ObservableObject {
 /// Which Apple Intelligence prompt is active for real dictation: a built-in variant, or a custom
 /// prompt loaded in the Test Lab. The stored value in Prefs.applePromptVariant is a built-in
 /// rawValue, or "custom:<uuid>" — built-in values from older builds keep working unchanged, and a
-/// custom id that no longer exists (deleted) falls back to Detailed v2.
+/// custom id that no longer exists (deleted) falls back to Compact.
 enum PromptChoice: Equatable {
     case builtIn(ApplePromptVariant)
     case custom(UUID)
 
     static var current: PromptChoice {
-        let raw = Prefs.string(Prefs.applePromptVariant, default: ApplePromptVariant.detailedV2.rawValue)
+        let raw = Prefs.string(Prefs.applePromptVariant, default: ApplePromptVariant.compact.rawValue)
         if raw.hasPrefix("custom:"),
            let id = UUID(uuidString: String(raw.dropFirst("custom:".count))) {
             return .custom(id)
         }
-        return .builtIn(ApplePromptVariant(rawValue: raw) ?? .detailedV2)
+        return .builtIn(ApplePromptVariant(rawValue: raw) ?? .compact)
     }
 
     var storageValue: String {
@@ -237,7 +237,7 @@ enum PromptChoice: Equatable {
         case .builtIn(let variant): return variant.instructions
         case .custom(let id):
             return CustomPromptStore.promptFromDisk(id: id)?.instructions
-                ?? ApplePromptVariant.detailedV2.instructions
+                ?? ApplePromptVariant.compact.instructions
         }
     }
 }

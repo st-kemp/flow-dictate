@@ -13,7 +13,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.saveAudio) private var saveAudio = false
     @AppStorage(Prefs.cleanupEngine) private var cleanupEngine = CleanupEngines.defaultID
     @AppStorage(Prefs.appleChunkSize) private var appleChunkSize = AppleChunkSize.standard.rawValue
-    @AppStorage(Prefs.applePromptVariant) private var applePromptVariant = ApplePromptVariant.detailedV2.rawValue
+    @AppStorage(Prefs.applePromptVariant) private var applePromptVariant = ApplePromptVariant.compact.rawValue
     @AppStorage(Prefs.speechEngine) private var speechEngine = SpeechEngines.defaultID
     /// Diagnostic probe arming lives in the shared container (not UserDefaults), so the keyboard can see it.
     @State private var probeArmed = AFMProbeArm.isArmed

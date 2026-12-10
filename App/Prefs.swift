@@ -21,9 +21,9 @@ enum Prefs {
     static let speechEngine = "speechEngine"
     /// Apple Intelligence cleanup chunk size (LLMPolisher): "standard" (~130 words), "large" (~300), "whole" (one chunk).
     static let appleChunkSize = "appleChunkSize"
-    /// Apple Intelligence cleanup prompt variant (ApplePromptVariant raw value); "detailedV2" is the v2 default.
-    /// The value may also be "custom:<uuid>" for a custom prompt chosen in the Prompt Test Lab;
-    /// see PromptChoice. A custom id that no longer exists falls back to Detailed v2.
+    /// Apple Intelligence cleanup prompt variant (ApplePromptVariant raw value); "compact" is the default
+    /// (lab winner, runs 3–4). The value may also be "custom:<uuid>" for a custom prompt chosen in the Prompt Test Lab;
+    /// see PromptChoice. A custom id that no longer exists falls back to Compact.
     static let applePromptVariant = "applePromptVariant"
     /// Prompt Test Lab: which prompts (built-in rawValues and "custom:<uuid>" ids) participate in a
     /// run. Absent = all built-ins; custom prompts are included only when checked.

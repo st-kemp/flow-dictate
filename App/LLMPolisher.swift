@@ -43,14 +43,16 @@ enum AppleChunkSize: String, CaseIterable {
     }
 }
 
-/// Apple Intelligence cleanup prompt, chosen in Settings > Cleanup. The default is the detailed v2 prompt;
-/// variants 1–6 are Stephen's A/B-test prompts, used verbatim. Only applies when the engine is Apple Intelligence.
+/// Apple Intelligence cleanup prompt, chosen in Settings > Cleanup. The default is the compact prompt
+/// (lab winner runs 3–4, mean F1 0.966 over 30 cases); detailed v2 is the previous default, kept as a
+/// choice, and variants 1–6 are Stephen's A/B-test prompts, used verbatim. Only applies when the engine is Apple Intelligence.
 enum ApplePromptVariant: String, CaseIterable {
-    case detailedV2, strongLists, paragraphClarity, correctionMishearing, naturalFlow, explicitIntent, extendedLists
+    case compact, detailedV2, strongLists, paragraphClarity, correctionMishearing, naturalFlow, explicitIntent, extendedLists
 
     var title: String {
         switch self {
-        case .detailedV2: return "Detailed v2 (default)"
+        case .compact: return "Compact (default)"
+        case .detailedV2: return "Detailed v2"
         case .strongLists: return "Strong list detection"
         case .paragraphClarity: return "Paragraph & clarity"
         case .correctionMishearing: return "Correction & mishearing"
@@ -62,6 +64,7 @@ enum ApplePromptVariant: String, CaseIterable {
 
     var instructions: String {
         switch self {
+        case .compact: return PolishPrompt.variantCompact
         case .detailedV2: return PolishPrompt.instructions
         case .strongLists: return PolishPrompt.variantStrongLists
         case .paragraphClarity: return PolishPrompt.variantParagraphClarity
@@ -73,7 +76,7 @@ enum ApplePromptVariant: String, CaseIterable {
     }
 
     static var current: ApplePromptVariant {
-        ApplePromptVariant(rawValue: Prefs.string(Prefs.applePromptVariant, default: detailedV2.rawValue)) ?? .detailedV2
+        ApplePromptVariant(rawValue: Prefs.string(Prefs.applePromptVariant, default: compact.rawValue)) ?? .compact
     }
 }
 

@@ -1,1 +1,546 @@
-{"cases":[{"category":"lists","expected":"For the camping trip:\n1. Bring the cooler.\n2. Pack the sleeping bags.\n3. Grab the lantern.\n4. Bring the extra batteries.","id":"list-01","raw":"for the camping trip one bring the cooler two pack the sleeping bags three grab the lantern and for the extra batteries"},{"category":"lists","expected":"We need to winterize the house:\n1. Drain the hoses.\n2. Cover the outdoor faucets.\n3. Wrap the pipes in the attic.","id":"list-02","raw":"we need to winterize the house one drain the hoses two cover the outdoor faucets and tree wrap the pipes in the attic"},{"category":"lists","expected":"For Saturday:\n1. Mow the front yard.\n2. Trim the hedges.\n3. Sweep the driveway.\n\nAlso, fix the squeaky gate.","id":"list-03","raw":"for saturday one mow the front yard two trim the hedges three sweep the driveway and also fix the squeaky gate"},{"category":"lists","expected":"Pack for the beach:\n- Towels.\n- Sunscreen.\n- Sandwiches.\n- A Bluetooth speaker.","id":"list-04","raw":"pack for the beach towels sunscreen sandwiches and a bluetooth speaker"},{"category":"lists","expected":"For the road trip:\n1. Pack snacks.\n2. Charge the phone.\n3. Download the playlist.","id":"list-05","raw":"for the road trip one pack snacks too charge the phone three download the playlist"},{"category":"lists","expected":"We should bring:\n- The folding chairs.\n- The cooler.\n- The umbrella.\n- The portable grill.\n\nAlso, don't forget the bug spray.","id":"list-06","raw":"we should bring the folding chairs the cooler the umbrella and the portable grill also don't forget the bug spray"},{"category":"corrections","expected":"Can you move the dentist appointment to Friday morning at nine?","id":"corr-01","raw":"can you move the dentist appointment from thursday no wait friday morning at nine"},{"category":"corrections","expected":"Tell the babysitter we'll be home at eleven and the kids are already in bed.","id":"corr-02","raw":"tell the babysitter we'll be home at ten scratch that eleven and the kids are already in bed"},{"category":"corrections","expected":"Order three dozen eggs and a loaf of sourdough from the bakery.","id":"corr-03","raw":"order two no wait three dozen eggs and a loaf of sourdough from the bakery"},{"category":"corrections","expected":"The vet said to give Biscuit the medicine three times a day for a week.","id":"corr-04","raw":"the vet said to give biscuit the medicine twice a day actually three times a day for a week"},{"category":"corrections","expected":"I left my jacket at the restaurant last night.","id":"corr-05","raw":"i left my jacket at the office i mean at the restaurant last night"},{"category":"run-ons","expected":"I took the car in for an oil change, and they said the brakes are worn, so I need to get those replaced before the road trip next month.","id":"runon-01","raw":"i took the car in for an oil change and they said the brakes are worn so i need to get those replaced before the road trip next month"},{"category":"run-ons","expected":"The HOA meeting is next Tuesday, and they're voting on the new fence rules and the pool hours.\n\nI think we should go because the fence height affects our backyard.","id":"runon-02","raw":"the hoa meeting is next tuesday and they're voting on the new fence rules and the pool hours and i think we should go because the fence height affects our backyard"},{"category":"run-ons","expected":"We finally got the permit approved after waiting for six weeks, so the contractor can start on Monday, and the kitchen should be done by the end of next month.","id":"runon-03","raw":"we finally got the permit approved after waiting for six weeks so the contractor can start on monday and the kitchen should be done by the end of next month"},{"category":"run-ons","expected":"My flight got delayed by two hours, so I missed my connection, and now I have to wait at the airport until tomorrow morning.","id":"runon-04","raw":"my flight got delayed by two hours so i missed my connection and now i have to wait at the airport until tomorrow morning"},{"category":"run-ons","expected":"The library book is due tomorrow, and I still have three chapters left to read. The renewal only works once, so I need to finish it tonight.","id":"runon-05","raw":"the library book is due tomorrow and i still have three chapters left to read and the renewal only works once so i need to finish it tonight"},{"category":"emails","expected":"Hi Karen,\n\nJust checking in on the catering order for Saturday. Can you confirm the headcount is still forty?\n\nThanks,\nStephen","id":"email-01","raw":"hi karen just checking in on the catering order for saturday can you confirm the headcount is still forty thanks stephen"},{"category":"emails","expected":"Hey Tom,\n\nThanks for sending the photos from the reunion. They look great. Can we get the full album link when you have a chance?\n\nThanks,\nStephen","id":"email-02","raw":"hey tom thanks for sending the photos from the reunion they look great can we get the full album link when you have a chance thanks stephen"},{"category":"emails","expected":"Dear Mrs. Chen,\n\nI wanted to thank you for the recommendation letter. It meant a lot, and I got accepted to the program.\n\nBest regards,\nStephen","id":"email-03","raw":"dear mrs chen i wanted to thank you for the recommendation letter it meant a lot and i got accepted to the program best regards stephen"},{"category":"emails","expected":"Hi everyone,\n\nQuick reminder: soccer practice moves to 6 PM on Wednesdays starting next week. Please bring water bottles.\n\nThanks,\nCoach Stephen","id":"email-04","raw":"hi everyone quick reminder the soccer practice moves to six pm on wednesdays starting next week please bring water bottles thanks coach stephen"},{"category":"numbers","expected":"The total came to $87.50, and I paid with the company card.","id":"num-01","raw":"the total came to eighty seven dollars and fifty cents and i paid with the company card"},{"category":"numbers","expected":"We need 15 chairs for the party, and about 25 people are coming.","id":"num-02","raw":"we need fifteen chairs for the party and about twenty five people are coming"},{"category":"numbers","expected":"The plumber can come on the 23rd at 8:30 in the morning.","id":"num-03","raw":"the plumber can come on the twenty third at eight thirty in the morning"},{"category":"numbers","expected":"Can you set a reminder for 3:45 PM to water the new shrubs?","id":"num-04","raw":"can you set a reminder for three forty five pm to water the new shrubs"},{"category":"numbers","expected":"The discount is 20% off if we order before Friday.","id":"num-05","raw":"the discount is twenty percent off if we order before friday"},{"category":"punctuation","expected":"Hi Sam, thanks for the help yesterday.\n\nThe new shelves are up and they look great.","id":"punct-01","raw":"hi sam comma thanks for the help yesterday period new paragraph the new shelves are up and they look great period"},{"category":"punctuation","expected":"Note to self, pick up the dry cleaning on Tuesday, call the bank about the fee.","id":"punct-02","raw":"note to self comma pick up the dry cleaning on tuesday comma call the bank about the fee period"},{"category":"punctuation","expected":"Quick note, the gate code changed to 4297. Please update the shared doc.","id":"punct-03","raw":"quick note comma the gate code changed to four two nine seven period please update the shared doc period"},{"category":"mixed","expected":"For Sunday:\n1. Wash the car.\n2. Vacuum the seats.\n3. Check the tire pressure.","id":"mixed-01","raw":"for sunday one wash the car two vacuum the seats three check the tire pressure and also wax the hood no wait skip the wax"},{"category":"mixed","expected":"For the picnic:\n1. Pack the sandwiches.\n2. Bring the lemonade.\n3. Grab the blanket.","id":"mixed-02","raw":"for the picnic one pack the sandwiches two bring the lemonade three grab the blanket and also the frisbee no wait leave the frisbee at home"}],"description":"Prompt Test Lab cases: fresh synthetic dictations for A/B-testing the Apple Intelligence prompt variants. Every raw is lowercase, unpunctuated speech as the recognizer would deliver it; every expected follows the prompt's formatting rules (intro line + colon, '- ' bullets, '1. ' numbered lists, blank line between paragraphs, email greeting/sign-off on their own lines). Verified new against the golden dev + held-out sets and against the prompts' own few-shot examples (no exact raw match, no Jaccard >= 0.7 on word sets).","version":1}
+{
+  "version": 2,
+  "description": "Prompt Test Lab cases: fresh synthetic dictations for A/B-testing the Apple Intelligence prompt variants. Every raw is lowercase, unpunctuated speech as the recognizer would deliver it; every expected follows the prompt's formatting rules (intro line + colon, '- ' bullets, '1. ' numbered lists, blank line between paragraphs, email greeting/sign-off on their own lines). v1 (30 cases, 2026-12-10) verified new against the golden dev + held-out sets and against the prompts' own few-shot examples. v2 adds 60 cases (total 90) the same way, weighted toward the stubborn areas: 'I mean' replacements, corrections of numbers/codes, removals inside lists, misheard list markers, and digit conversions. Scores on v2 are NOT directly comparable to v1 scores — the lab records the test set version in every run.",
+  "cases": [
+    {
+      "category": "lists",
+      "expected": "For the camping trip:\n1. Bring the cooler.\n2. Pack the sleeping bags.\n3. Grab the lantern.\n4. Bring the extra batteries.",
+      "id": "list-01",
+      "raw": "for the camping trip one bring the cooler two pack the sleeping bags three grab the lantern and for the extra batteries"
+    },
+    {
+      "category": "lists",
+      "expected": "We need to winterize the house:\n1. Drain the hoses.\n2. Cover the outdoor faucets.\n3. Wrap the pipes in the attic.",
+      "id": "list-02",
+      "raw": "we need to winterize the house one drain the hoses two cover the outdoor faucets and tree wrap the pipes in the attic"
+    },
+    {
+      "category": "lists",
+      "expected": "For Saturday:\n1. Mow the front yard.\n2. Trim the hedges.\n3. Sweep the driveway.\n\nAlso, fix the squeaky gate.",
+      "id": "list-03",
+      "raw": "for saturday one mow the front yard two trim the hedges three sweep the driveway and also fix the squeaky gate"
+    },
+    {
+      "category": "lists",
+      "expected": "Pack for the beach:\n- Towels.\n- Sunscreen.\n- Sandwiches.\n- A Bluetooth speaker.",
+      "id": "list-04",
+      "raw": "pack for the beach towels sunscreen sandwiches and a bluetooth speaker"
+    },
+    {
+      "category": "lists",
+      "expected": "For the road trip:\n1. Pack snacks.\n2. Charge the phone.\n3. Download the playlist.",
+      "id": "list-05",
+      "raw": "for the road trip one pack snacks too charge the phone three download the playlist"
+    },
+    {
+      "category": "lists",
+      "expected": "We should bring:\n- The folding chairs.\n- The cooler.\n- The umbrella.\n- The portable grill.\n\nAlso, don't forget the bug spray.",
+      "id": "list-06",
+      "raw": "we should bring the folding chairs the cooler the umbrella and the portable grill also don't forget the bug spray"
+    },
+    {
+      "category": "corrections",
+      "expected": "Can you move the dentist appointment to Friday morning at nine?",
+      "id": "corr-01",
+      "raw": "can you move the dentist appointment from thursday no wait friday morning at nine"
+    },
+    {
+      "category": "corrections",
+      "expected": "Tell the babysitter we'll be home at eleven and the kids are already in bed.",
+      "id": "corr-02",
+      "raw": "tell the babysitter we'll be home at ten scratch that eleven and the kids are already in bed"
+    },
+    {
+      "category": "corrections",
+      "expected": "Order three dozen eggs and a loaf of sourdough from the bakery.",
+      "id": "corr-03",
+      "raw": "order two no wait three dozen eggs and a loaf of sourdough from the bakery"
+    },
+    {
+      "category": "corrections",
+      "expected": "The vet said to give Biscuit the medicine three times a day for a week.",
+      "id": "corr-04",
+      "raw": "the vet said to give biscuit the medicine twice a day actually three times a day for a week"
+    },
+    {
+      "category": "corrections",
+      "expected": "I left my jacket at the restaurant last night.",
+      "id": "corr-05",
+      "raw": "i left my jacket at the office i mean at the restaurant last night"
+    },
+    {
+      "category": "run-ons",
+      "expected": "I took the car in for an oil change, and they said the brakes are worn, so I need to get those replaced before the road trip next month.",
+      "id": "runon-01",
+      "raw": "i took the car in for an oil change and they said the brakes are worn so i need to get those replaced before the road trip next month"
+    },
+    {
+      "category": "run-ons",
+      "expected": "The HOA meeting is next Tuesday, and they're voting on the new fence rules and the pool hours.\n\nI think we should go because the fence height affects our backyard.",
+      "id": "runon-02",
+      "raw": "the hoa meeting is next tuesday and they're voting on the new fence rules and the pool hours and i think we should go because the fence height affects our backyard"
+    },
+    {
+      "category": "run-ons",
+      "expected": "We finally got the permit approved after waiting for six weeks, so the contractor can start on Monday, and the kitchen should be done by the end of next month.",
+      "id": "runon-03",
+      "raw": "we finally got the permit approved after waiting for six weeks so the contractor can start on monday and the kitchen should be done by the end of next month"
+    },
+    {
+      "category": "run-ons",
+      "expected": "My flight got delayed by two hours, so I missed my connection, and now I have to wait at the airport until tomorrow morning.",
+      "id": "runon-04",
+      "raw": "my flight got delayed by two hours so i missed my connection and now i have to wait at the airport until tomorrow morning"
+    },
+    {
+      "category": "run-ons",
+      "expected": "The library book is due tomorrow, and I still have three chapters left to read. The renewal only works once, so I need to finish it tonight.",
+      "id": "runon-05",
+      "raw": "the library book is due tomorrow and i still have three chapters left to read and the renewal only works once so i need to finish it tonight"
+    },
+    {
+      "category": "emails",
+      "expected": "Hi Karen,\n\nJust checking in on the catering order for Saturday. Can you confirm the headcount is still forty?\n\nThanks,\nStephen",
+      "id": "email-01",
+      "raw": "hi karen just checking in on the catering order for saturday can you confirm the headcount is still forty thanks stephen"
+    },
+    {
+      "category": "emails",
+      "expected": "Hey Tom,\n\nThanks for sending the photos from the reunion. They look great. Can we get the full album link when you have a chance?\n\nThanks,\nStephen",
+      "id": "email-02",
+      "raw": "hey tom thanks for sending the photos from the reunion they look great can we get the full album link when you have a chance thanks stephen"
+    },
+    {
+      "category": "emails",
+      "expected": "Dear Mrs. Chen,\n\nI wanted to thank you for the recommendation letter. It meant a lot, and I got accepted to the program.\n\nBest regards,\nStephen",
+      "id": "email-03",
+      "raw": "dear mrs chen i wanted to thank you for the recommendation letter it meant a lot and i got accepted to the program best regards stephen"
+    },
+    {
+      "category": "emails",
+      "expected": "Hi everyone,\n\nQuick reminder: soccer practice moves to 6 PM on Wednesdays starting next week. Please bring water bottles.\n\nThanks,\nCoach Stephen",
+      "id": "email-04",
+      "raw": "hi everyone quick reminder the soccer practice moves to six pm on wednesdays starting next week please bring water bottles thanks coach stephen"
+    },
+    {
+      "category": "numbers",
+      "expected": "The total came to $87.50, and I paid with the company card.",
+      "id": "num-01",
+      "raw": "the total came to eighty seven dollars and fifty cents and i paid with the company card"
+    },
+    {
+      "category": "numbers",
+      "expected": "We need 15 chairs for the party, and about 25 people are coming.",
+      "id": "num-02",
+      "raw": "we need fifteen chairs for the party and about twenty five people are coming"
+    },
+    {
+      "category": "numbers",
+      "expected": "The plumber can come on the 23rd at 8:30 in the morning.",
+      "id": "num-03",
+      "raw": "the plumber can come on the twenty third at eight thirty in the morning"
+    },
+    {
+      "category": "numbers",
+      "expected": "Can you set a reminder for 3:45 PM to water the new shrubs?",
+      "id": "num-04",
+      "raw": "can you set a reminder for three forty five pm to water the new shrubs"
+    },
+    {
+      "category": "numbers",
+      "expected": "The discount is 20% off if we order before Friday.",
+      "id": "num-05",
+      "raw": "the discount is twenty percent off if we order before friday"
+    },
+    {
+      "category": "punctuation",
+      "expected": "Hi Sam, thanks for the help yesterday.\n\nThe new shelves are up and they look great.",
+      "id": "punct-01",
+      "raw": "hi sam comma thanks for the help yesterday period new paragraph the new shelves are up and they look great period"
+    },
+    {
+      "category": "punctuation",
+      "expected": "Note to self, pick up the dry cleaning on Tuesday, call the bank about the fee.",
+      "id": "punct-02",
+      "raw": "note to self comma pick up the dry cleaning on tuesday comma call the bank about the fee period"
+    },
+    {
+      "category": "punctuation",
+      "expected": "Quick note, the gate code changed to 4297. Please update the shared doc.",
+      "id": "punct-03",
+      "raw": "quick note comma the gate code changed to four two nine seven period please update the shared doc period"
+    },
+    {
+      "category": "mixed",
+      "expected": "For Sunday:\n1. Wash the car.\n2. Vacuum the seats.\n3. Check the tire pressure.",
+      "id": "mixed-01",
+      "raw": "for sunday one wash the car two vacuum the seats three check the tire pressure and also wax the hood no wait skip the wax"
+    },
+    {
+      "category": "mixed",
+      "expected": "For the picnic:\n1. Pack the sandwiches.\n2. Bring the lemonade.\n3. Grab the blanket.",
+      "id": "mixed-02",
+      "raw": "for the picnic one pack the sandwiches two bring the lemonade three grab the blanket and also the frisbee no wait leave the frisbee at home"
+    },
+    {
+      "id": "list-07",
+      "category": "lists",
+      "raw": "for the move one pack the boxes two label the kitchen stuff three load the truck and for the cleaning supplies",
+      "expected": "For the move:\n1. Pack the boxes.\n2. Label the kitchen stuff.\n3. Load the truck.\n4. Bring the cleaning supplies."
+    },
+    {
+      "id": "list-08",
+      "category": "lists",
+      "raw": "for the party we need plates cups napkins and forks",
+      "expected": "For the party, we need:\n- Plates\n- Cups\n- Napkins\n- Forks"
+    },
+    {
+      "id": "list-09",
+      "category": "lists",
+      "raw": "to fix the leak first call the plumber second get a quote third book the repair",
+      "expected": "To fix the leak:\n1. Call the plumber.\n2. Get a quote.\n3. Book the repair."
+    },
+    {
+      "id": "list-10",
+      "category": "lists",
+      "raw": "for camping bring the tent the sleeping bags the cooler and the chairs",
+      "expected": "For camping, bring:\n- The tent\n- The sleeping bags\n- The cooler\n- The chairs"
+    },
+    {
+      "id": "list-11",
+      "category": "lists",
+      "raw": "for tonight one wash the dishes two wipe the counters three take out the trash",
+      "expected": "For tonight:\n1. Wash the dishes.\n2. Wipe the counters.\n3. Take out the trash."
+    },
+    {
+      "id": "list-12",
+      "category": "lists",
+      "raw": "for the dinner party invite sam alex jordan and priya",
+      "expected": "For the dinner party, invite:\n- Sam\n- Alex\n- Jordan\n- Priya"
+    },
+    {
+      "id": "list-13",
+      "category": "lists",
+      "raw": "for the garage sale one price the books too tag the clothes three box the toys",
+      "expected": "For the garage sale:\n1. Price the books.\n2. Tag the clothes.\n3. Box the toys."
+    },
+    {
+      "id": "list-14",
+      "category": "lists",
+      "raw": "remind me to water the plants feed the cat and lock the door",
+      "expected": "Remind me to:\n- Water the plants\n- Feed the cat\n- Lock the door"
+    },
+    {
+      "id": "list-15",
+      "category": "lists",
+      "raw": "for the presentation one open with the results two show the chart three close with the timeline",
+      "expected": "For the presentation:\n1. Open with the results.\n2. Show the chart.\n3. Close with the timeline."
+    },
+    {
+      "id": "list-16",
+      "category": "lists",
+      "raw": "for the trip pack a toothbrush toothpaste pajamas and a phone charger",
+      "expected": "For the trip, pack:\n- A toothbrush\n- Toothpaste\n- Pajamas\n- A phone charger"
+    },
+    {
+      "id": "list-17",
+      "category": "lists",
+      "raw": "for the errands won drop off the package to pick up the prescription three get gas",
+      "expected": "For the errands:\n1. Drop off the package.\n2. Pick up the prescription.\n3. Get gas."
+    },
+    {
+      "id": "list-18",
+      "category": "lists",
+      "raw": "the recipe needs flour sugar butter and vanilla also a pinch of salt",
+      "expected": "The recipe needs:\n- Flour\n- Sugar\n- Butter\n- Vanilla\n- A pinch of salt"
+    },
+    {
+      "id": "corr-06",
+      "category": "corrections",
+      "raw": "the delivery arrives friday no wait saturday morning",
+      "expected": "The delivery arrives Saturday morning."
+    },
+    {
+      "id": "corr-07",
+      "category": "corrections",
+      "raw": "call mom no wait call dad about the car",
+      "expected": "Call Dad about the car."
+    },
+    {
+      "id": "corr-08",
+      "category": "corrections",
+      "raw": "the book is on the desk i mean on the shelf",
+      "expected": "The book is on the shelf."
+    },
+    {
+      "id": "corr-09",
+      "category": "corrections",
+      "raw": "the package arrives on monday actually tuesday",
+      "expected": "The package arrives on Tuesday."
+    },
+    {
+      "id": "corr-10",
+      "category": "corrections",
+      "raw": "we need six chairs no wait eight chairs for the party",
+      "expected": "We need 8 chairs for the party."
+    },
+    {
+      "id": "corr-11",
+      "category": "corrections",
+      "raw": "tell emma the report is due friday sorry thursday",
+      "expected": "Tell Emma the report is due Thursday."
+    },
+    {
+      "id": "corr-12",
+      "category": "corrections",
+      "raw": "the code is four two nine seven no wait four two nine eight",
+      "expected": "The code is 4298."
+    },
+    {
+      "id": "corr-13",
+      "category": "corrections",
+      "raw": "book the flight for june no wait july twelfth",
+      "expected": "Book the flight for July 12th."
+    },
+    {
+      "id": "corr-14",
+      "category": "corrections",
+      "raw": "i parked on the second floor i mean the third floor",
+      "expected": "I parked on the third floor."
+    },
+    {
+      "id": "corr-15",
+      "category": "corrections",
+      "raw": "bring four chairs no wait six chairs to the backyard",
+      "expected": "Bring 6 chairs to the backyard."
+    },
+    {
+      "id": "runon-06",
+      "category": "run-ons",
+      "raw": "the dog got out this morning and ran to the park and we finally caught him near the pond",
+      "expected": "The dog got out this morning and ran to the park, and we finally caught him near the pond."
+    },
+    {
+      "id": "runon-07",
+      "category": "run-ons",
+      "raw": "i went to the library to return the book and it was closed so i dropped it in the slot outside",
+      "expected": "I went to the library to return the book, and it was closed, so I dropped it in the slot outside."
+    },
+    {
+      "id": "runon-08",
+      "category": "run-ons",
+      "raw": "the kids have practice on tuesdays and thursdays and the games are on saturdays so our weekends are pretty busy",
+      "expected": "The kids have practice on Tuesdays and Thursdays, and the games are on Saturdays, so our weekends are pretty busy."
+    },
+    {
+      "id": "runon-09",
+      "category": "run-ons",
+      "raw": "we planted tomatoes peppers and cucumbers in the garden this year and they are finally starting to grow",
+      "expected": "We planted tomatoes, peppers, and cucumbers in the garden this year, and they are finally starting to grow."
+    },
+    {
+      "id": "runon-10",
+      "category": "run-ons",
+      "raw": "the wifi went out during the call and i had to reconnect and then the audio was glitchy for the rest of the meeting",
+      "expected": "The WiFi went out during the call, and I had to reconnect, and then the audio was glitchy for the rest of the meeting."
+    },
+    {
+      "id": "runon-11",
+      "category": "run-ons",
+      "raw": "my car needs new tires and an oil change and the inspection is due next month so i should get it all done at once",
+      "expected": "My car needs new tires and an oil change, and the inspection is due next month, so I should get it all done at once."
+    },
+    {
+      "id": "runon-12",
+      "category": "run-ons",
+      "raw": "we watched the game last night and it went into overtime and everyone stayed up way too late",
+      "expected": "We watched the game last night, and it went into overtime, and everyone stayed up way too late."
+    },
+    {
+      "id": "runon-13",
+      "category": "run-ons",
+      "raw": "the baby finally fell asleep after two hours and then the dog started barking and woke her up again",
+      "expected": "The baby finally fell asleep after two hours, and then the dog started barking and woke her up again."
+    },
+    {
+      "id": "runon-14",
+      "category": "run-ons",
+      "raw": "i need to finish the report before friday and send it to the team and then update the spreadsheet with the new numbers",
+      "expected": "I need to finish the report before Friday and send it to the team, and then update the spreadsheet with the new numbers."
+    },
+    {
+      "id": "runon-15",
+      "category": "run-ons",
+      "raw": "the trail was muddy after the rain and my shoes got soaked and i had to change before dinner",
+      "expected": "The trail was muddy after the rain, and my shoes got soaked, and I had to change before dinner."
+    },
+    {
+      "id": "num-06",
+      "category": "numbers",
+      "raw": "the tickets cost forty five dollars each and we need four of them",
+      "expected": "The tickets cost $45 each, and we need 4 of them."
+    },
+    {
+      "id": "num-07",
+      "category": "numbers",
+      "raw": "the appointment is on march third at two forty five in the afternoon",
+      "expected": "The appointment is on March 3rd at 2:45 in the afternoon."
+    },
+    {
+      "id": "num-08",
+      "category": "numbers",
+      "raw": "the store gave us twenty percent off the total",
+      "expected": "The store gave us 20% off the total."
+    },
+    {
+      "id": "num-09",
+      "category": "numbers",
+      "raw": "the code for the lock is five six two one",
+      "expected": "The code for the lock is 5621."
+    },
+    {
+      "id": "num-10",
+      "category": "numbers",
+      "raw": "call me at five forty five pm",
+      "expected": "Call me at 5:45 PM."
+    },
+    {
+      "id": "num-11",
+      "category": "numbers",
+      "raw": "the recipe calls for two cups of flour and one cup of sugar",
+      "expected": "The recipe calls for 2 cups of flour and 1 cup of sugar."
+    },
+    {
+      "id": "num-12",
+      "category": "numbers",
+      "raw": "the train departs at eight fifteen in the evening on the ninth",
+      "expected": "The train departs at 8:15 in the evening on the 9th."
+    },
+    {
+      "id": "num-13",
+      "category": "numbers",
+      "raw": "there are eighteen players on the team and one coach",
+      "expected": "There are 18 players on the team and 1 coach."
+    },
+    {
+      "id": "num-14",
+      "category": "numbers",
+      "raw": "the total was one hundred twenty dollars and fifty cents",
+      "expected": "The total was $120.50."
+    },
+    {
+      "id": "num-15",
+      "category": "numbers",
+      "raw": "set the timer for twenty minutes and preheat the oven to three seventy five",
+      "expected": "Set the timer for 20 minutes and preheat the oven to 375."
+    },
+    {
+      "id": "email-05",
+      "category": "emails",
+      "raw": "hi lisa thanks for the help with the move last weekend it meant a lot can we grab coffee next week thanks stephen",
+      "expected": "Hi Lisa,\n\nThanks for the help with the move last weekend. It meant a lot. Can we grab coffee next week?\n\nThanks,\nStephen"
+    },
+    {
+      "id": "email-06",
+      "category": "emails",
+      "raw": "hey team just a reminder the deadline is friday at noon please send me your updates by then thanks stephen",
+      "expected": "Hey team,\n\nJust a reminder, the deadline is Friday at noon. Please send me your updates by then.\n\nThanks,\nStephen"
+    },
+    {
+      "id": "email-07",
+      "category": "emails",
+      "raw": "dear mr johnson i am writing to ask about the job opening i saw online i would love to talk more best regards stephen",
+      "expected": "Dear Mr. Johnson,\n\nI am writing to ask about the job opening I saw online. I would love to talk more.\n\nBest regards,\nStephen"
+    },
+    {
+      "id": "email-08",
+      "category": "emails",
+      "raw": "hi sarah the plumber is coming on thursday at ten can you be home to let him in thanks stephen",
+      "expected": "Hi Sarah,\n\nThe plumber is coming on Thursday at ten. Can you be home to let him in?\n\nThanks,\nStephen"
+    },
+    {
+      "id": "email-09",
+      "category": "emails",
+      "raw": "hey joe happy birthday hope you have a great day lets get together soon thanks stephen",
+      "expected": "Hey Joe,\n\nHappy birthday! Hope you have a great day. Let's get together soon.\n\nThanks,\nStephen"
+    },
+    {
+      "id": "email-10",
+      "category": "emails",
+      "raw": "hi everyone the picnic is moved to sunday at noon because of the rain please bring a dish to share thanks coach stephen",
+      "expected": "Hi everyone,\n\nThe picnic is moved to Sunday at noon because of the rain. Please bring a dish to share.\n\nThanks,\nCoach Stephen"
+    },
+    {
+      "id": "email-11",
+      "category": "emails",
+      "raw": "dear dr patel thank you for seeing me yesterday i feel much better already best regards stephen",
+      "expected": "Dear Dr. Patel,\n\nThank you for seeing me yesterday. I feel much better already.\n\nBest regards,\nStephen"
+    },
+    {
+      "id": "email-12",
+      "category": "emails",
+      "raw": "hi mark can you send me the slides from yesterdays meeting i need them for the client call tomorrow thanks stephen",
+      "expected": "Hi Mark,\n\nCan you send me the slides from yesterday's meeting? I need them for the client call tomorrow.\n\nThanks,\nStephen"
+    },
+    {
+      "id": "punct-04",
+      "category": "punctuation",
+      "raw": "reminder comma water the plants on tuesday period feed the cat period",
+      "expected": "Reminder, water the plants on Tuesday. Feed the cat."
+    },
+    {
+      "id": "punct-05",
+      "category": "punctuation",
+      "raw": "hey comma are we still on for friday question mark",
+      "expected": "Hey, are we still on for Friday?"
+    },
+    {
+      "id": "punct-06",
+      "category": "punctuation",
+      "raw": "the first point is the budget new paragraph the second point is the timeline period",
+      "expected": "The first point is the budget.\n\nThe second point is the timeline."
+    },
+    {
+      "id": "punct-07",
+      "category": "punctuation",
+      "raw": "dear sam comma i hope you are doing well period",
+      "expected": "Dear Sam, I hope you are doing well."
+    },
+    {
+      "id": "punct-08",
+      "category": "punctuation",
+      "raw": "the password is apple one two three exclamation point",
+      "expected": "The password is apple123!"
+    },
+    {
+      "id": "punct-09",
+      "category": "punctuation",
+      "raw": "shopping list comma apples oranges and bananas period",
+      "expected": "Shopping list, apples, oranges, and bananas."
+    },
+    {
+      "id": "mixed-03",
+      "category": "mixed",
+      "raw": "for saturday one clean the bathroom two vacuum the living room three wash the windows and also mop the kitchen no wait skip the kitchen",
+      "expected": "For Saturday:\n1. Clean the bathroom.\n2. Vacuum the living room.\n3. Wash the windows."
+    },
+    {
+      "id": "mixed-04",
+      "category": "mixed",
+      "raw": "remind me to buy tickets for friday no wait saturday at seven and also book a table",
+      "expected": "Remind me to buy tickets for Saturday at seven and book a table."
+    },
+    {
+      "id": "mixed-05",
+      "category": "mixed",
+      "raw": "for the morning one feed the dog two make the coffee three pack the lunches and for the backpacks",
+      "expected": "For the morning:\n1. Feed the dog.\n2. Make the coffee.\n3. Pack the lunches.\n4. Bring the backpacks."
+    },
+    {
+      "id": "mixed-06",
+      "category": "mixed",
+      "raw": "the dentist appointment is thursday no wait friday at nine and bring the insurance card",
+      "expected": "The dentist appointment is Friday at nine. Bring the insurance card."
+    }
+  ]
+}
