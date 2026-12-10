@@ -165,11 +165,11 @@ enum LLMPolisher {
             let raw: String? = rawPieces.count == chunks.count && !rawPieces.contains(nil)
                 ? ChunkJoin.join(rawPieces.compactMap { $0 }) : nil
             if chunks.count == 1 {
-                return Result(text: text, raw: raw, status: "Apple Intelligence (\(style.title)): \(notes.first ?? "ok").")
+                return Result(text: text, status: "Apple Intelligence (\(style.title)): \(notes.first ?? "ok").", raw: raw)
             }
             var status = "Apple Intelligence (\(style.title)) cleaned \(aiParts) of \(chunks.count) parts"
             if let first = problems.first { status += "; rules for the rest (\(first))" }
-            return Result(text: text, raw: raw, status: status + ".")
+            return Result(text: text, status: status + ".", raw: raw)
         }
         #endif
         return Result(text: nil, status: availabilityDescription)
@@ -224,7 +224,7 @@ enum LLMPolisher {
             var problem: String
             if let text = verdict.text {
                 guard let residue = PolishValidator.correctionResidue(in: text, reference: reference) else {
-                    return Result(text: text, raw: text, status: verdict.reason)
+                    return Result(text: text, status: verdict.reason, raw: text)
                 }
                 problem = "left \"\(residue)\" in the text"
             } else {
@@ -237,7 +237,7 @@ enum LLMPolisher {
             if case .text(let second) = again {
                 let v2 = PolishValidator.evaluate(second, original: reference, reference: reference)
                 if let text = v2.text, PolishValidator.correctionResidue(in: text, reference: reference) == nil {
-                    return Result(text: text, raw: text, status: "ok on second try (first: " + problem + ")")
+                    return Result(text: text, status: "ok on second try (first: " + problem + ")", raw: text)
                 }
             }
             return Result(text: nil, status: "model " + problem + " (twice)")
