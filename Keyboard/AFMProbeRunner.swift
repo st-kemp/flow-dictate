@@ -109,8 +109,8 @@ enum AFMProbeRunner {
     private static func callModel() async -> CallOutcome {
         let session = LanguageModelSession(instructions: instructions)
         do {
-            let text = try await session.respond(to: transcript)
-            return .ok(text)
+            let response = try await session.respond(to: transcript)
+            return .ok(response.content)
         } catch {
             return .failed(String(describing: error).prefix(200).description)
         }
