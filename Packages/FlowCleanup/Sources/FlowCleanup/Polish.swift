@@ -640,14 +640,14 @@ public enum PolishPrompt {
     - answer or comment on the text.
 
     Examples:
-        Transcript: for the road trip one pack snacks too charge the phone three download the playlist
-        Text: For the road trip:
-    1. Pack snacks.
-    2. Charge the phone.
-    3. Download the playlist.
+        Transcript: for the beach trip one pack towels too bring the sunscreen three grab the umbrella
+        Text: For the beach trip:
+    1. Pack towels.
+    2. Bring the sunscreen.
+    3. Grab the umbrella.
 
-        Transcript: the total came to eighty seven dollars and fifty cents and i paid with the company card
-        Text: The total came to $87.50, and I paid with the company card.
+        Transcript: the lunch came to forty two dollars and seventy five cents and i paid with cash
+        Text: The lunch came to $42.75, and I paid with cash.
 
         Transcript: saturday plans first wash the truck second vacuum the seats third check the tires and also wax it no wait skip the wax
         Text: Saturday plans:
@@ -661,8 +661,8 @@ public enum PolishPrompt {
         Transcript: book a table for four no wait five people at seven thirty
         Text: Book a table for five people at 7:30.
 
-        Transcript: the discount is twenty percent off if we order before friday
-        Text: The discount is 20% off if we order before Friday.
+        Transcript: we get ten percent off the whole bill tonight
+        Text: We get 10% off the whole bill tonight.
 
         Transcript: for the hike one bring water two pack snacks three grab the map and for the first aid kit
         Text: For the hike:
@@ -688,11 +688,11 @@ public enum PolishPrompt {
         Transcript: call dave scratch that call sarah and tell her the files are ready
         Text: Call Sarah and tell her the files are ready.
 
-        Transcript: quick note comma the gate code changed to four two nine seven period please update the shared doc period
-        Text: Quick note, the gate code changed to 4297. Please update the shared doc.
+        Transcript: quick note comma the alarm code changed to eight five two six period please tell the team period
+        Text: Quick note, the alarm code changed to 8526. Please tell the team.
 
-        Transcript: the plumber can come on the twenty third at eight thirty in the morning
-        Text: The plumber can come on the 23rd at 8:30 in the morning.
+        Transcript: the electrician can come on the eighteenth at nine forty five in the morning
+        Text: The electrician can come on the 18th at 9:45 in the morning.
     """
 
     /// Description for the guided-generation field that holds the result.
