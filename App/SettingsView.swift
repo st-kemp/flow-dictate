@@ -11,12 +11,23 @@ struct SettingsView: View {
     @AppStorage(Prefs.autoReturn) private var autoReturn = true
     @AppStorage(Prefs.saveAudio) private var saveAudio = false
     @AppStorage(Prefs.cleanupEngine) private var cleanupEngine = CleanupEngines.defaultID
+    @AppStorage(Prefs.appleChunkSize) private var appleChunkSize = AppleChunkSize.standard.rawValue
     @AppStorage(Prefs.speechEngine) private var speechEngine = SpeechEngines.defaultID
 
     private var cleanupFooter: String {
         let onboard: String = CleanupEngines.onboardLLM.isAvailable ? "ready." : CleanupEngines.onboardLLM.unavailableReason
         let apple: String = LLMPolisher.availabilityDescription
-        return "On-device model: " + onboard + " Apple Intelligence: " + apple + " Test Lab always runs every engine."
+        return "On-device model: " + onboard + " Apple Intelligence: " + apple + " Test Lab always runs every engine. " +
+            "The chunk size only applies when the engine is Apple Intelligence."
+    }
+
+    /// The Qwen model picker only does anything when the on-device engine is selected; Apple Intelligence uses
+    /// Apple's own model and Rules uses no model.
+    private var cleanupModelFooter: String {
+        if cleanupEngine == CleanupEngines.onboardLLM.id {
+            return "The on-device model (Qwen2.5 via llama.cpp) runs after the rules and is checked against them; anything it drops or invents is replaced by the rules output. It uses the GPU while Flow Dictate is open and the CPU in the background (slower). Downloads are verified with SHA-256 and can be paused and resumed."
+        }
+        return "This model is only used when the cleanup engine is \"On-device model\". Apple Intelligence uses Apple's own model, and Rules uses no model."
     }
 
     var body: some View {
@@ -46,6 +57,12 @@ struct SettingsView: View {
                         Text(engine.displayName + (engine.isAvailable ? "" : " (unavailable)")).tag(engine.id)
                     }
                 }
+                Picker("Apple Intelligence chunk size", selection: $appleChunkSize) {
+                    ForEach(AppleChunkSize.allCases, id: \.self) { size in
+                        Text(size.title).tag(size.rawValue)
+                    }
+                }
+                .disabled(cleanupEngine != CleanupEngines.appleFM.id)
                 Toggle("Spoken punctuation (\"comma\", \"new line\")", isOn: $spokenPunctuation)
             } header: {
                 Text("Cleanup")
@@ -55,10 +72,11 @@ struct SettingsView: View {
 
             Section {
                 OnboardModelSection()
+                    .disabled(cleanupEngine != CleanupEngines.onboardLLM.id)
             } header: {
                 Text("Cleanup model")
             } footer: {
-                Text("The on-device model (Qwen2.5 via llama.cpp) runs after the rules and is checked against them; anything it drops or invents is replaced by the rules output. It uses the GPU while Flow Dictate is open and the CPU in the background (slower). Downloads are verified with SHA-256 and can be paused and resumed.")
+                Text(cleanupModelFooter)
             }
 
             Section {

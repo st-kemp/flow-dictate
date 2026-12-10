@@ -14,6 +14,35 @@ struct CleanedDictation {
 }
 #endif
 
+/// Apple Intelligence chunk size, chosen in Settings > Cleanup. Larger chunks give the model more of the message
+/// at once, so it can judge the whole shape (lists, paragraphs, sign-off) instead of one piece at a time — at the
+/// cost of slower, more variable cleanups. "Whole message" still splits a piece that overflows the model's context
+/// window (polishPiece handles that), so it cannot hang the cleanup. Standard is the current default.
+enum AppleChunkSize: String, CaseIterable {
+    case standard, large, whole
+
+    var title: String {
+        switch self {
+        case .standard: return "Standard (~130 words)"
+        case .large: return "Large (~300 words)"
+        case .whole: return "Whole message"
+        }
+    }
+
+    /// (target, max) words for PolishChunker, or nil for a single chunk.
+    var chunkWords: (target: Int, max: Int)? {
+        switch self {
+        case .standard: return (PolishChunker.defaultTarget, PolishChunker.defaultMax)
+        case .large: return (300, 360)
+        case .whole: return nil
+        }
+    }
+
+    static var current: AppleChunkSize {
+        AppleChunkSize(rawValue: Prefs.string(Prefs.appleChunkSize, default: standard.rawValue)) ?? .standard
+    }
+}
+
 /// Main cleanup on iOS 26 with Apple Intelligence: Apple's on-device Foundation Model rewrites the RAW transcript
 /// (fillers, self-corrections, punctuation, paragraphs, lists, tone).
 ///
@@ -60,7 +89,14 @@ enum LLMPolisher {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             guard isAvailable else { return Result(text: nil, status: availabilityDescription) }
-            let chunks = PolishChunker.chunks(raw)
+            let size = AppleChunkSize.current
+            let chunks: [String]
+            if let words = size.chunkWords {
+                chunks = PolishChunker.chunks(raw, target: words.target, max: words.max)
+            } else {
+                let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                chunks = text.isEmpty ? [] : [text]
+            }
             guard !chunks.isEmpty else { return Result(text: nil, status: "Nothing to clean.") }
 
             var outputs: [String] = []

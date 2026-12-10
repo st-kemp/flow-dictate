@@ -19,6 +19,8 @@ enum Prefs {
     static let vocabulary = "customVocabulary"
     static let cleanupEngine = "cleanupEngine"
     static let speechEngine = "speechEngine"
+    /// Apple Intelligence cleanup chunk size (LLMPolisher): "standard" (~130 words), "large" (~300), "whole" (one chunk).
+    static let appleChunkSize = "appleChunkSize"
     /// Onboard cleanup model (LLMModel raw value) and whether its download may use cellular data.
     static let llmModel = "onboardModel"
     static let allowCellularDownload = "allowCellularModelDownload"

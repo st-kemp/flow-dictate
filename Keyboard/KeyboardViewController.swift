@@ -155,8 +155,11 @@ final class KeyboardViewController: UIInputViewController {
             }
         case .none:
             // No heartbeat and no ping answer yet. Ask the app directly before deciding to open it.
+            // Short timeout on purpose: a live session answers the ping in tens of milliseconds (16 ms
+            // measured), so waiting the old 0.9 s made every cold first tap sit for nearly a second before
+            // the app even opened. 0.35 s is still ~20x a normal round trip.
             flash("Checking session…", seconds: 1)
-            probe.query(timeout: 0.9) { [weak self] state, _ in
+            probe.query(timeout: 0.35) { [weak self] state, _ in
                 guard let self else { return }
                 if let state, state != .none {
                     self.micTapped() // knownState is now set, so this takes the branch above
