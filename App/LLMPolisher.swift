@@ -91,9 +91,10 @@ enum LLMPolisher {
         let status: String
         /// The model's accepted output before PostPolish (nil when a piece fell back to the rules or failed).
         /// The Prompt Test Lab records this as the raw model output; production callers ignore it.
-        let raw: String? = nil
-        /// Explicit init: the synthesized memberwise init did not expose `raw:` on this toolchain
-        /// (builds #6/#7 both failed with "extra argument 'raw' in call"), so spell it out.
+        /// No default here: a `let` with a default value can't be assigned again in an initializer,
+        /// which is why the memberwise init never exposed `raw:` (builds #6/#7) and an explicit init
+        /// assigning it failed too (build #8). The default lives on the init parameter instead.
+        let raw: String?
         init(text: String?, status: String, raw: String? = nil) {
             self.text = text
             self.status = status
