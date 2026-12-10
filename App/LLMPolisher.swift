@@ -253,11 +253,16 @@ enum LLMPolisher {
             // Record the background rate limit for Diagnostics: the probe result is only meaningful if the
             // app was latched when the keyboard burst ran. Matched on the error string because the case
             // shape differs between the iOS 26 and iOS 27 error types.
-            if String(describing: error).contains("rateLimited") {
+            if AFMProbeState.isRateLimited(String(describing: error)) {
                 AFMProbeState.recordRateLimited(String(describing: error).prefix(200).description)
             }
             return .failed(String(describing: error).prefix(120).description)
         } catch {
+            // iOS 27 throws LanguageModelError, not GenerationError, so it lands here; the same
+            // string match records its rate limit.
+            if AFMProbeState.isRateLimited(String(describing: error)) {
+                AFMProbeState.recordRateLimited(String(describing: error).prefix(200).description)
+            }
             return .failed(String(describing: error).prefix(120).description)
         }
     }

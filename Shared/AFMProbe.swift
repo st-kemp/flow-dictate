@@ -57,7 +57,7 @@ enum AFMProbeResult {
         }
         let ok = calls.filter { ($0["ok"] as? Bool) == true }.count
         let errors = calls.compactMap { $0["error"] as? String }
-        let rateLimited = errors.filter { $0.contains("rateLimited") }.count
+        let rateLimited = errors.filter { AFMProbeState.isRateLimited($0) }.count
         let totalMs = calls.compactMap { $0["ms"] as? Double }.reduce(0, +)
         var s = "\(ok)/\(calls.count) ok"
         if rateLimited > 0 { s += ", \(rateLimited) rateLimited" }
@@ -94,7 +94,7 @@ enum AFMProbeResult {
         guard let d = read(), let calls = d["calls"] as? [[String: Any]], !calls.isEmpty else { return .info }
         let ok = calls.filter { ($0["ok"] as? Bool) == true }.count
         if ok == calls.count { return .ok }
-        if calls.contains(where: { ($0["error"] as? String)?.contains("rateLimited") == true }) { return .bad }
+        if calls.contains(where: { ($0["error"] as? String).map(AFMProbeState.isRateLimited) == true }) { return .bad }
         return .warn
     }
 }
@@ -109,6 +109,14 @@ enum AFMProbeState {
     /// "currently latched" — deliberately a bit longer than the observed latch, so the flag doesn't flicker off
     /// while the throttle is still in effect.
     static let latchWindow: TimeInterval = 15 * 60
+
+    /// True when an error string describes a rate limit, on either iOS version:
+    /// iOS 26 throws GenerationError.rateLimited ("rateLimited"); iOS 27 throws
+    /// LanguageModelError, whose message reads "Request has been rate limited".
+    /// Normalizing case and spaces covers both spellings.
+    static func isRateLimited(_ s: String) -> Bool {
+        s.lowercased().replacingOccurrences(of: " ", with: "").contains("ratelimited")
+    }
 
     static func recordRateLimited(_ error: String) {
         SharedFiles.write(file, ["lastRateLimited": Date().timeIntervalSince1970, "error": error])
