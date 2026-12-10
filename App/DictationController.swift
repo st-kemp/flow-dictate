@@ -66,6 +66,9 @@ final class DictationController: ObservableObject {
     @Published private(set) var lastRaw = ""
     @Published private(set) var lastRulesText = ""
     @Published private(set) var lastAIStatus = ""
+    /// What happened to the last Apple Intelligence cleanup: handed to the keyboard extension, cleaned
+    /// in-app, or not needed — for Diagnostics.
+    private var lastAFMPolishReport = "none yet"
     /// Non-empty when the model cleanup fell back to the rules for all or part of the text (shown in the app and on the keyboard).
     @Published private(set) var lastFallbackNote = ""
     @Published private(set) var lastStyle = StyleStore.current
@@ -329,13 +332,34 @@ final class DictationController: ObservableObject {
         let style = StyleStore.current
         lastStyle = style
         let cleanupStart = Date()
-        let result = await TextPipeline.process(
-            raw,
-            aiPolish: Prefs.bool(Prefs.aiPolish),
-            spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation),
-            style: style,
-            runAllEngines: !deliversResults
-        )
+        // Keyboard-started session with Apple Intelligence: the app's own AFM call is backgrounded and
+        // rate-limits, so the app cleans with the rules only and hands the transcript to the keyboard
+        // extension, which polishes it with AFM as a foreground process (probe: 10/10 while the app was
+        // confirmed latched). In-app sessions keep app-side AFM cleanup (foreground AFM works); Qwen and
+        // rules engines are unchanged.
+        let keyboardAFM = deliversResults
+            && Prefs.bool(Prefs.aiPolish)
+            && CleanupEngines.selected.id == CleanupEngines.appleFM.id
+            && OnboardLLMEngine.keyboardSession
+        let result: TextPipeline.Output
+        if keyboardAFM {
+            result = await TextPipeline.process(
+                raw,
+                aiPolish: true,
+                spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation),
+                style: style,
+                preferred: CleanupEngines.rules,
+                runAllEngines: false
+            )
+        } else {
+            result = await TextPipeline.process(
+                raw,
+                aiPolish: Prefs.bool(Prefs.aiPolish),
+                spokenPunctuation: Prefs.bool(Prefs.spokenPunctuation),
+                style: style,
+                runAllEngines: !deliversResults
+            )
+        }
         lastEngine = result.engine
         lastEngineRuns = result.runs
         refreshLlamaStatus()
@@ -347,8 +371,35 @@ final class DictationController: ObservableObject {
         lastFallbackNote = Self.fallbackNote(for: result.aiStatus)
         if result.text.isEmpty {
             errorMessage = "Didn't catch anything. Try again."
+            lastAFMPolishReport = "none (nothing caught)"
         } else if deliversResults {
-            let id = store.save(result.text, note: lastFallbackNote)
+            let id: String
+            if keyboardAFM {
+                // Write the polish record first: the keyboard must never see a pendingAFM result without one.
+                id = UUID().uuidString
+                let recordOK = AFMPolishHandoff.save(
+                    id: id, raw: raw, rulesText: result.text, style: style,
+                    spokenCommands: Prefs.bool(Prefs.spokenPunctuation),
+                    instructions: ApplePromptVariant.current.instructions,
+                    chunkSize: AppleChunkSize.current.rawValue,
+                    vocabulary: Prefs.vocabularyWords)
+                store.save(result.text, id: id, note: lastFallbackNote, pendingAFM: true)
+                lastAFMPolishReport = recordOK
+                    ? "handed to keyboard · rules text sent, extension polishes with Apple Intelligence"
+                    : "handed to keyboard FAILED (no shared container) · rules text sent instead"
+                lastAIStatus = recordOK
+                    ? "Apple Intelligence (keyboard): polishing in the keyboard…"
+                    : "Apple Intelligence (keyboard) unavailable — rules text sent"
+            } else {
+                id = store.save(result.text, note: lastFallbackNote)
+                if result.engine == CleanupEngines.appleFM.id {
+                    lastAFMPolishReport = "in-app (foreground)"
+                } else if !Prefs.bool(Prefs.aiPolish) {
+                    lastAFMPolishReport = "off (AI cleanup is off)"
+                } else {
+                    lastAFMPolishReport = "not needed (engine is \(result.engine))"
+                }
+            }
             // Persist first: file I/O works whatever the app state, and this is the record the result is
             // never lost to — the clipboard write below is expected to fail while backgrounded.
             LatestResultStore.save(id: id, text: result.text, note: lastFallbackNote)
@@ -485,6 +536,8 @@ final class DictationController: ObservableObject {
         lines.append(DiagLine(label: "Speech engine", value: Prefs.string(Prefs.speechEngine, default: SpeechEngines.defaultID) + " / Whisper " + WhisperStore.shared.summary))
         lines.append(DiagLine(label: "Last result hand-off", value: lastHandoffReport))
         lines.append(DiagLine(label: "AFM background state", value: AFMProbeState.summary() ?? "no rate-limited error recorded"))
+        lines.append(DiagLine(label: "AFM polish", value: lastAFMPolishReport))
+        lines.append(DiagLine(label: "AFM extension polish", value: AFMPolishHandoff.summary() ?? "no extension polish yet"))
         lines.append(DiagLine(label: "AFM keyboard probe", value: AFMProbeResult.summary() ?? "no probe run yet", status: AFMProbeResult.status))
         if let probeDetail = AFMProbeResult.detail {
             lines.append(DiagLine(label: "AFM probe calls", value: probeDetail))

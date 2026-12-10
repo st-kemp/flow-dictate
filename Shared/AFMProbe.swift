@@ -172,3 +172,69 @@ enum AFMProbeState {
         return "last rateLimited " + Diagnostics.format(Date().timeIntervalSince1970 - t) + " ago (" + String(err.prefix(80)) + ")"
     }
 }
+
+/// A dictation the app handed to the keyboard for Apple Intelligence polish.
+///
+/// The app's own AFM calls are backgrounded while the user dictates from the keyboard and get
+/// rateLimited; the extension counts as foreground for that limiter (probe: 10/10 while the app was
+/// confirmed latched), so the extension polishes instead. The app writes the record (raw transcript +
+/// rules fallback + the AFM settings in force) and a result file with the rules text marked pendingAFM;
+/// the keyboard polishes when idle and upgrades the result file in place. Shared/ compiles into both
+/// targets, so this file must stay Foundation-only.
+enum AFMPolishHandoff {
+    static let prefix = "afm-polish-"
+    /// A polish record older than this is stale: the keyboard inserts the rules text instead of polishing.
+    static let staleAfter: TimeInterval = 900
+
+    @discardableResult
+    static func save(id: String, raw: String, rulesText: String, style: WritingStyle, spokenCommands: Bool,
+                     instructions: String, chunkSize: String, vocabulary: [String]) -> Bool {
+        let ok = SharedFiles.writeRecord(prefix, id: id, [
+            "id": id, "raw": raw, "rules": rulesText, "date": Date().timeIntervalSince1970,
+            "style": style.rawValue, "spoken": spokenCommands, "instructions": instructions,
+            "chunkSize": chunkSize, "vocabulary": vocabulary, "polished": false,
+        ])
+        SharedFiles.prune(prefix, keep: 5)
+        return ok
+    }
+
+    static func record(id: String) -> [String: Any]? {
+        SharedFiles.records(prefix).first { ($0["id"] as? String) == id }
+    }
+
+    /// The unpolished, unexpired record for this id, or nil when there is nothing to polish.
+    static func pendingRecord(id: String) -> [String: Any]? {
+        guard let d = record(id: id), (d["polished"] as? Bool) != true else { return nil }
+        guard let t = d["date"] as? Double, Date().timeIntervalSince1970 - t < staleAfter else { return nil }
+        return d
+    }
+
+    /// Marks the record polished (or fallen back) so it is never polished twice. The last few finished
+    /// records are kept for Diagnostics.
+    static func markFinished(id: String, status: String, ms: Double) {
+        guard var d = record(id: id) else { return }
+        d["polished"] = true
+        d["status"] = status
+        d["ms"] = ms
+        d["finishedDate"] = Date().timeIntervalSince1970
+        SharedFiles.writeRecord(prefix, id: id, d)
+    }
+
+    /// One-line summary of the last finished extension polish, for Diagnostics on both sides,
+    /// e.g. "ok 1.2s · 13:44" or "fallback 0.9s · 13:44 (model unavailable, used rules.)".
+    static func summary() -> String? {
+        let done = SharedFiles.records(prefix).filter { ($0["polished"] as? Bool) == true }
+        guard let d = done.first else { return nil }
+        let ms = d["ms"] as? Double ?? 0
+        let status = d["status"] as? String ?? ""
+        let when: String
+        if let t = d["finishedDate"] as? Double {
+            let f = DateFormatter()
+            f.dateFormat = "HH:mm"
+            when = f.string(from: Date(timeIntervalSince1970: t))
+        } else { when = "" }
+        let kind = status.contains("used rules") ? "fallback" : "ok"
+        return kind + " " + String(format: "%.1f s", ms / 1000) + (when.isEmpty ? "" : " · " + when)
+            + (kind == "fallback" ? " (" + status + ")" : "")
+    }
+}

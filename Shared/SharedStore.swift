@@ -62,10 +62,15 @@ enum SharedFiles {
     static let resultPrefix = "result-"
     static let eventPrefix = "kbevent-"
 
+    /// File name for a record: prefix + id (letters/digits/dashes only, 60 chars) + ".json".
+    static func recordFileName(_ prefix: String, id: String) -> String {
+        let safe = id.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        return prefix + String(safe.prefix(60)) + ".json"
+    }
+
     @discardableResult
     static func writeRecord(_ prefix: String, id: String, _ object: [String: Any]) -> Bool {
-        let safe = id.filter { $0.isLetter || $0.isNumber || $0 == "-" }
-        return write(prefix + String(safe.prefix(60)) + ".json", object)
+        return write(recordFileName(prefix, id: id), object)
     }
 
     /// Deletes all but the newest keep records with this prefix.
@@ -124,6 +129,10 @@ struct HandoffEntry: Equatable {
     let date: Date
     /// Set when the cleanup fell back to the rules (e.g. the model ran out of time): shown on the keyboard after inserting.
     var note: String = ""
+    /// The app handed this result to the keyboard for Apple Intelligence polish: the text is the rules
+    /// fallback until the extension upgrades it. The keyboard must not insert it as-is while the polish
+    /// record is live.
+    var pendingAFM = false
 
     var age: TimeInterval { Date().timeIntervalSince(date) }
 }
@@ -154,16 +163,39 @@ struct HandoffStore {
     /// Writes the result to its own file (result-<id>.json). app.json is only the legacy copy: before v4.1 the
     /// heartbeat's read-modify-write of app.json could overwrite a result saved a moment earlier.
     @discardableResult
-    func save(_ text: String, id: String = UUID().uuidString, note: String = "") -> String {
+    func save(_ text: String, id: String = UUID().uuidString, note: String = "", pendingAFM: Bool = false) -> String {
         let now = Date().timeIntervalSince1970
-        Self.lastResultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id, "note": note])
+        Self.lastResultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id, "note": note, "pendingAFM": pendingAFM])
         SharedFiles.prune(SharedFiles.resultPrefix, keep: 10)
         var d = SharedFiles.read(file) ?? [:]
         d["text"] = text
         d["date"] = now
         d["id"] = id
+        d["pendingAFM"] = pendingAFM
         SharedFiles.write(file, d)
         return id
+    }
+
+    /// Replaces the text of an existing result file (and the legacy app.json copy when it holds the same id),
+    /// e.g. after the keyboard polished it with Apple Intelligence. The date is kept, so the entry's age
+    /// still counts from the dictation. Returns false when no result file exists for the id.
+    @discardableResult
+    func updateResult(id: String, text: String, note: String, pendingAFM: Bool) -> Bool {
+        let name = SharedFiles.recordFileName(SharedFiles.resultPrefix, id: id)
+        guard var d = SharedFiles.read(name), let t = d["date"] as? Double else { return false }
+        d["text"] = text
+        d["note"] = note
+        d["pendingAFM"] = pendingAFM
+        d["date"] = t
+        guard SharedFiles.write(name, d) else { return false }
+        var legacy = SharedFiles.read(file) ?? [:]
+        if (legacy["id"] as? String) == id {
+            legacy["text"] = text
+            legacy["date"] = t
+            legacy["pendingAFM"] = pendingAFM
+            SharedFiles.write(file, legacy)
+        }
+        return true
     }
 
     /// Recent results, newest first (per-result files plus the legacy app.json copy).
@@ -171,12 +203,14 @@ struct HandoffStore {
         var entries: [HandoffEntry] = []
         for d in SharedFiles.records(SharedFiles.resultPrefix) {
             if let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String, let t = d["date"] as? Double {
-                entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t), note: (d["note"] as? String) ?? ""))
+                entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t), note: (d["note"] as? String) ?? "",
+                                            pendingAFM: (d["pendingAFM"] as? Bool) ?? false))
             }
         }
         if let d = SharedFiles.read(file), let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String,
            let t = d["date"] as? Double, !entries.contains(where: { $0.id == id }) {
-            entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t)))
+            entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t),
+                                        pendingAFM: (d["pendingAFM"] as? Bool) ?? false))
         }
         return entries.sorted { $0.date > $1.date }
     }

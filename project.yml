@@ -59,6 +59,10 @@ targets:
     sources:
       - path: Keyboard
       - path: Shared
+    dependencies:
+      # Text processing only (no model files, no llama.cpp): the extension runs the real AFM cleanup
+      # (PolishPrompt / PolishValidator / PolishChunker / PostPolish) in AFMExtensionPolish.swift.
+      - package: FlowCleanup
     settings:
       base:
         PRODUCT_NAME: FlowKeyboard

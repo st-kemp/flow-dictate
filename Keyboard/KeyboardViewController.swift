@@ -28,6 +28,9 @@ final class KeyboardViewController: UIInputViewController {
     private var pendingSource = ""
     private var pendingAttempts = 0
     private var nextAttemptAt = Date.distantPast
+    /// The result id the extension is currently polishing with Apple Intelligence (one at a time); the
+    /// 0.5 s poll retries the rest. While set, the rules text for that id must not be inserted.
+    private var polishingID: String?
     /// True while an insert's async verification (~0.4 s) is still running: manual Insert taps wait for its outcome.
     private var verifyingInsert = false
     /// After the keyboard asked to stop, look for a result until this time (covers a missed "finished" signal).
@@ -258,8 +261,23 @@ final class KeyboardViewController: UIInputViewController {
             if state == .processing { seenProcessing = true }
         }
         let results = availableResults()
+        // A result the app handed to the keyboard for Apple Intelligence polish is polished here, not
+        // inserted as rules text. The polish upgrades the result file in place; the normal path below
+        // then inserts the polished text (same id, so it can never double-insert). When the polish
+        // record is gone or stale, the entry is an ordinary rules result and inserts as usual.
+        if let newest = results.first(where: { $0.entry.age < Self.freshWindow && $0.entry.age > -5 && !isConsumed($0.entry.id) }),
+           newest.entry.pendingAFM,
+           AFMPolishHandoff.pendingRecord(id: newest.entry.id) != nil {
+            startExtensionPolishIfIdle(entry: newest.entry)
+            // An older pending result (if any) still proceeds below; otherwise wait for the polish.
+            if pendingResult == nil {
+                updateInsertButton()
+                return
+            }
+        }
         if pendingResult == nil {
-            for c in results where c.entry.age < Self.freshWindow && c.entry.age > -5 && !isConsumed(c.entry.id) {
+            for c in results where c.entry.age < Self.freshWindow && c.entry.age > -5 && !isConsumed(c.entry.id)
+                && !(c.entry.pendingAFM && AFMPolishHandoff.pendingRecord(id: c.entry.id) != nil) {
                 pendingResult = c.entry
                 pendingSource = c.source
                 pendingAttempts = 0
@@ -268,7 +286,8 @@ final class KeyboardViewController: UIInputViewController {
                 break
             }
         } else if let pending = pendingResult,
-                  let newer = results.first(where: { $0.entry.date > pending.date && $0.entry.age < Self.freshWindow && $0.entry.age > -5 && !isConsumed($0.entry.id) }) {
+                  let newer = results.first(where: { $0.entry.date > pending.date && $0.entry.age < Self.freshWindow && $0.entry.age > -5 && !isConsumed($0.entry.id)
+                      && !($0.entry.pendingAFM && AFMPolishHandoff.pendingRecord(id: $0.entry.id) != nil) }) {
             // A newer dictation arrived while the old result was still pending (e.g. an unverified insert in a
             // field that never reports content). The old one stays unconsumed; the fresh one takes over
             // auto-insert instead of being silently dropped.
@@ -345,6 +364,49 @@ final class KeyboardViewController: UIInputViewController {
         seenProcessing = false
     }
 
+    /// Starts the extension AFM polish for a handed-off result, when the keyboard is idle. One polish at a
+    /// time; the 0.5 s poll retries the rest. Never runs while recording or processing. The polish is not
+    /// aborted by a dictation starting mid-way: it must finish to deliver the text, and the polished text
+    /// inserts through the normal path afterwards.
+    private func startExtensionPolishIfIdle(entry: HandoffEntry) {
+        guard polishingID == nil else { return }
+        let state = effectiveState
+        guard state != .recording && state != .processing else { return }
+        polishingID = entry.id
+        KeyboardEventLog.record("AFM polish started", detail: "extension, " + String(entry.text.count) + " chars rules")
+        flash("Polishing with Apple Intelligence…", seconds: 3)
+        Task { [weak self] in
+            guard let self else { return }
+            // Re-read the record at polish time: it may have been marked finished since the poll saw it.
+            guard let record = AFMPolishHandoff.pendingRecord(id: entry.id) else {
+                // Record gone: nothing to polish from. Clear the flag so the rules text inserts.
+                let fallback = AFMExtensionPolish.Result(text: entry.text, usedAI: false, status: "polish record gone, used rules.", ms: 0)
+                await MainActor.run { self.finishExtensionPolish(entry: entry, outcome: fallback) }
+                return
+            }
+            let outcome = await AFMExtensionPolish.polish(record: record)
+            await MainActor.run { self.finishExtensionPolish(entry: entry, outcome: outcome) }
+        }
+    }
+
+    /// The polish is done (or fell back to the rules): upgrade the result file in place so the normal
+    /// insert path picks the polished text up, then re-check. Same id, so it can never double-insert.
+    private func finishExtensionPolish(entry: HandoffEntry, outcome: AFMExtensionPolish.Result) {
+        polishingID = nil
+        let note = outcome.usedAI ? "Apple Intelligence (keyboard)" : "basic cleanup"
+        let updated = store.updateResult(id: entry.id, text: outcome.text, note: note, pendingAFM: false)
+        AFMPolishHandoff.markFinished(id: entry.id, status: outcome.status, ms: outcome.ms)
+        KeyboardEventLog.record("AFM polish done", detail: AFMPolishHandoff.summary() ?? outcome.status)
+        if !updated {
+            // The result file is gone (pruned): deliver the polished text through the normal insert path.
+            pendingResult = HandoffEntry(id: entry.id, text: outcome.text, date: entry.date, note: note)
+            pendingSource = "extension polish"
+            pendingAttempts = 0
+            nextAttemptAt = .distantPast
+        }
+        checkForResult(trigger: "polish-done")
+    }
+
     @objc private func insertButtonTapped() {
         guard !verifyingInsert else { return } // an insert is being verified; its outcome decides what happens
         if let pending = pendingResult {
@@ -365,6 +427,12 @@ final class KeyboardViewController: UIInputViewController {
         // result that is sitting on the clipboard right now.
         let candidate = pendingResult ?? availableResults(forcePasteboardRead: true).first?.entry
         if let entry = candidate {
+            // A result handed to the keyboard for AFM polish is polished first, not inserted as rules text.
+            if entry.pendingAFM, AFMPolishHandoff.pendingRecord(id: entry.id) != nil {
+                startExtensionPolishIfIdle(entry: entry)
+                flash("Polishing with Apple Intelligence…", seconds: 3)
+                return
+            }
             pendingResult = entry
             verifyingInsert = true
             insert(entry.text) { [weak self] outcome in
@@ -566,6 +634,8 @@ final class KeyboardViewController: UIInputViewController {
             lines.append(DiagLine(label: "Clipboard", value: PasteboardHandoff.hasMarker ? "has a Flow Dictate result" : "no Flow Dictate result"))
         }
         lines.append(DiagLine(label: "AFM probe", value: AFMProbeResult.summary() ?? "no probe run yet", status: AFMProbeResult.status))
+        let polishSummary = AFMPolishHandoff.summary() ?? "no extension polish yet"
+        lines.append(DiagLine(label: "AFM extension polish", value: (polishingID == nil ? "" : "polishing now · ") + polishSummary))
         lines.append(DiagLine(label: "AFM latch (app)", value: AFMProbeState.latchLine, status: AFMProbeState.latchStatus))
         for e in KeyboardEventLog.recent(limit: 6) { lines.append(DiagLine(label: "Keyboard event", value: e)) }
         return lines
