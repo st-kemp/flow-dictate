@@ -44,9 +44,9 @@ enum AppleChunkSize: String, CaseIterable {
 }
 
 /// Apple Intelligence cleanup prompt, chosen in Settings > Cleanup. The default is the detailed v2 prompt;
-/// variants 1–5 are Stephen's A/B-test prompts, used verbatim. Only applies when the engine is Apple Intelligence.
+/// variants 1–6 are Stephen's A/B-test prompts, used verbatim. Only applies when the engine is Apple Intelligence.
 enum ApplePromptVariant: String, CaseIterable {
-    case detailedV2, strongLists, paragraphClarity, correctionMishearing, naturalFlow, explicitIntent
+    case detailedV2, strongLists, paragraphClarity, correctionMishearing, naturalFlow, explicitIntent, extendedLists
 
     var title: String {
         switch self {
@@ -56,6 +56,7 @@ enum ApplePromptVariant: String, CaseIterable {
         case .correctionMishearing: return "Correction & mishearing"
         case .naturalFlow: return "Natural flow"
         case .explicitIntent: return "Explicit intent & lists"
+        case .extendedLists: return "Extended lists"
         }
     }
 
@@ -67,6 +68,7 @@ enum ApplePromptVariant: String, CaseIterable {
         case .correctionMishearing: return PolishPrompt.variantCorrectionMishearing
         case .naturalFlow: return PolishPrompt.variantNaturalFlow
         case .explicitIntent: return PolishPrompt.variantExplicitIntent
+        case .extendedLists: return PolishPrompt.variantExtendedLists
         }
     }
 
