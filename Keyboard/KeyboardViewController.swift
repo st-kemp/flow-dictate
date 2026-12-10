@@ -44,6 +44,9 @@ final class KeyboardViewController: UIInputViewController {
     private var shift: Shift = .once
     private var lastShiftTap = Date.distantPast
     private var shownState: SessionState?
+    /// Last AFM latch flag shown on the status line (nil when not latched), so refreshState's early return
+    /// doesn't skip redrawing when only the latch state changed.
+    private var shownLatchText: String?
     private var insertedUntil = Date.distantPast
     private var transientMessage: (text: String, until: Date)?
 
@@ -455,8 +458,10 @@ final class KeyboardViewController: UIInputViewController {
 
     private func refreshState(force: Bool) {
         let state = effectiveState
+        let latch = AFMProbeState.statusLine
         if state == .recording { startWatch?.invalidate() }
-        if !force && state == shownState && transientMessage == nil && Date() > insertedUntil { return }
+        if !force && state == shownState && transientMessage == nil && Date() > insertedUntil && latch == shownLatchText { return }
+        shownLatchText = latch
         applyState(state)
     }
 
@@ -509,6 +514,14 @@ final class KeyboardViewController: UIInputViewController {
            state != .recording, state != .processing {
             text = "No shared container — auto-insert can't work, use Copy in the app"
         }
+        // Latch flag: when the backgrounded app's AFM calls are currently rate-limited, say so on the status
+        // line (with the time) so Stephen can see it without opening the app. Idle states only — never over
+        // recording, processing, "Inserted ✓", or a transient message. (With no shared container the flag is
+        // always nil anyway, since the latch state can't be read.)
+        if let latch = shownLatchText, transientMessage == nil, Date() >= insertedUntil,
+           state != .recording, state != .processing {
+            text += " · " + latch
+        }
         // A dot before the text shows a live session: green when idle, red while recording.
         if state != .none {
             let dot = NSMutableAttributedString(string: "● ", attributes: [
@@ -553,6 +566,7 @@ final class KeyboardViewController: UIInputViewController {
             lines.append(DiagLine(label: "Clipboard", value: PasteboardHandoff.hasMarker ? "has a Flow Dictate result" : "no Flow Dictate result"))
         }
         lines.append(DiagLine(label: "AFM probe", value: AFMProbeResult.summary() ?? "no probe run yet", status: AFMProbeResult.status))
+        lines.append(DiagLine(label: "AFM latch (app)", value: AFMProbeState.latchLine, status: AFMProbeState.latchStatus))
         for e in KeyboardEventLog.recent(limit: 6) { lines.append(DiagLine(label: "Keyboard event", value: e)) }
         return lines
     }

@@ -48,7 +48,7 @@ enum AFMProbeResult {
     static func read() -> [String: Any]? { SharedFiles.read(file) }
 
     /// One-line summary for Diagnostics, e.g. "7/10 ok, 3 rateLimited, 18.2 s total, 10:42, mem 41→48 MB".
-    static var summary: String? {
+    static func summary() -> String? {
         guard let d = read() else { return nil }
         guard let calls = d["calls"] as? [[String: Any]], !calls.isEmpty else {
             // No calls yet: a non-"running" status is itself the result (e.g. "model unavailable").
@@ -100,15 +100,65 @@ enum AFMProbeResult {
 }
 
 /// App-side AFM state: the last time the backgrounded app's own AFM call was rate-limited, so Diagnostics can
-/// show the app was latched when the keyboard probe ran.
+/// show the app was latched when the keyboard probe ran. The keyboard only ever READS this file — it never
+/// writes afm-state.json; only the app's LLMPolisher records into it.
 enum AFMProbeState {
     private static let file = "afm-state.json"
+
+    /// A latch lasts ~12 minutes of zero successes in the field data; 15 minutes is the judgment window for
+    /// "currently latched" — deliberately a bit longer than the observed latch, so the flag doesn't flicker off
+    /// while the throttle is still in effect.
+    static let latchWindow: TimeInterval = 15 * 60
 
     static func recordRateLimited(_ error: String) {
         SharedFiles.write(file, ["lastRateLimited": Date().timeIntervalSince1970, "error": error])
     }
 
-    static var summary: String? {
+    /// The last rateLimited time, or nil when none was ever recorded.
+    static var lastRateLimited: Date? {
+        guard let d = SharedFiles.read(file), let t = d["lastRateLimited"] as? Double else { return nil }
+        return Date(timeIntervalSince1970: t)
+    }
+
+    /// Seconds since the last rateLimited error, or nil when none was ever recorded.
+    static var secondsSinceRateLimited: TimeInterval? {
+        guard let t = lastRateLimited else { return nil }
+        return Date().timeIntervalSince(t)
+    }
+
+    /// True when the last rateLimited error is within the latch window (and not in the future).
+    static var isLatched: Bool {
+        guard let s = secondsSinceRateLimited else { return false }
+        return s >= 0 && s < latchWindow
+    }
+
+    private static func clockTime(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+
+    /// Short status-line form for the keyboard, only when latched: "AFM limited · 10:24".
+    /// Nil otherwise — the keyboard shows nothing about AFM when it isn't latched.
+    static var statusLine: String? {
+        guard isLatched, let t = lastRateLimited else { return nil }
+        return "AFM limited · " + clockTime(t)
+    }
+
+    /// Full detail for diagnostics, always with a time: "LATCHED · last rateLimited 10:24 (3 min ago)",
+    /// "last rateLimited 09:58 (42 min ago) · likely recovered", or "no rate limit seen".
+    static var latchLine: String {
+        guard let t = lastRateLimited, let s = secondsSinceRateLimited else { return "no rate limit seen" }
+        let when = clockTime(t) + " (" + Diagnostics.format(max(s, 0)) + " ago)"
+        return isLatched ? "LATCHED · last rateLimited " + when : "last rateLimited " + when + " · likely recovered"
+    }
+
+    static var latchStatus: DiagLine.Status {
+        guard lastRateLimited != nil else { return .info }
+        return isLatched ? .bad : .warn
+    }
+
+    static func summary() -> String? {
         guard let d = SharedFiles.read(file), let t = d["lastRateLimited"] as? Double else { return nil }
         let err = (d["error"] as? String) ?? "rateLimited"
         return "last rateLimited " + Diagnostics.format(Date().timeIntervalSince1970 - t) + " ago (" + String(err.prefix(80)) + ")"
