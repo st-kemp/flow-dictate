@@ -606,6 +606,10 @@ final class DictationController: ObservableObject {
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
         guard speech == .authorized else { return false }
-        return await AVAudioSession.sharedInstance().requestRecordPermission()
+        // AVAudioSession has no async requestRecordPermission() (only the callback form),
+        // so wrap it in a continuation like the speech authorization above.
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            AVAudioSession.sharedInstance().requestRecordPermission { continuation.resume(returning: $0) }
+        }
     }
 }
