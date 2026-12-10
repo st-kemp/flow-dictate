@@ -380,7 +380,7 @@ final class DictationController: ObservableObject {
                 let recordOK = AFMPolishHandoff.save(
                     id: id, raw: raw, rulesText: result.text, style: style,
                     spokenCommands: Prefs.bool(Prefs.spokenPunctuation),
-                    instructions: ApplePromptVariant.current.instructions,
+                    instructions: PromptChoice.current.instructions,
                     chunkSize: AppleChunkSize.current.rawValue,
                     vocabulary: Prefs.vocabularyWords)
                 store.save(result.text, id: id, note: lastFallbackNote, pendingAFM: true)

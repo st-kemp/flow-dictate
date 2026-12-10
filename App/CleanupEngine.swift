@@ -54,8 +54,12 @@ struct AppleFoundationModelEngine: CleanupEngine {
 
     func clean(_ request: CleanupRequest) async -> EngineRun {
         let start = Date()
+        // The active prompt: a built-in variant, or a custom prompt chosen in Settings. The
+        // instructions string is what the model sees; the variant overload is only for code that
+        // wants one specific built-in.
         let result = await LLMPolisher.polish(raw: request.raw, spokenCommands: request.spokenPunctuation,
-                                              style: request.style, vocabulary: request.vocabulary)
+                                              style: request.style, vocabulary: request.vocabulary,
+                                              instructions: PromptChoice.current.instructions)
         var text = result.text
         if let t = text {
             text = PostPolish.finish(t, paragraphs: true, fixQuestions: !TextPipeline.rawHasQuestion(request.raw))

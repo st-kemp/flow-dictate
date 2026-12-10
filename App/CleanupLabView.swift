@@ -66,7 +66,8 @@ struct CleanupLabView: View {
         rules = TextPipeline.rules(raw, spokenPunctuation: spokenPunctuation)
         ai = ""
         aiStatus = "Running the on-device model…"
-        let result = await LLMPolisher.polish(raw: raw, spokenCommands: spokenPunctuation)
+        let result = await LLMPolisher.polish(raw: raw, spokenCommands: spokenPunctuation,
+                                              instructions: PromptChoice.current.instructions)
         ai = result.text ?? ""
         aiStatus = result.status
         running = false

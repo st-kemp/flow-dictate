@@ -22,7 +22,12 @@ enum Prefs {
     /// Apple Intelligence cleanup chunk size (LLMPolisher): "standard" (~130 words), "large" (~300), "whole" (one chunk).
     static let appleChunkSize = "appleChunkSize"
     /// Apple Intelligence cleanup prompt variant (ApplePromptVariant raw value); "detailedV2" is the v2 default.
+    /// The value may also be "custom:<uuid>" for a custom prompt chosen in the Prompt Test Lab;
+    /// see PromptChoice. A custom id that no longer exists falls back to Detailed v2.
     static let applePromptVariant = "applePromptVariant"
+    /// Prompt Test Lab: which prompts (built-in rawValues and "custom:<uuid>" ids) participate in a
+    /// run. Absent = all built-ins; custom prompts are included only when checked.
+    static let promptLabSelection = "promptLabSelection"
     /// Onboard cleanup model (LLMModel raw value) and whether its download may use cellular data.
     static let llmModel = "onboardModel"
     static let allowCellularDownload = "allowCellularModelDownload"

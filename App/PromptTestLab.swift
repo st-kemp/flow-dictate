@@ -20,6 +20,40 @@ private struct PromptTestFile: Codable {
     let cases: [PromptTestCase]
 }
 
+// MARK: - Lab prompts (built-ins + customs)
+
+/// One prompt that can run in the lab: a built-in variant or a custom prompt loaded in the lab.
+/// `id` is the built-in rawValue, or "custom:<uuid>" — the same string stored in
+/// PromptCellResult.variant and PromptTestRun.variants, so old runs still resolve.
+struct LabPrompt: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let isCustom: Bool
+    let instructions: String
+    let instructionsHash: String
+
+    static func builtIn(_ variant: ApplePromptVariant) -> LabPrompt {
+        LabPrompt(id: variant.rawValue, title: variant.title, isCustom: false,
+                  instructions: variant.instructions,
+                  instructionsHash: CustomPromptStore.instructionsHash(variant.instructions))
+    }
+
+    static func custom(_ prompt: CustomPrompt) -> LabPrompt {
+        LabPrompt(id: "custom:" + prompt.id.uuidString, title: prompt.name, isCustom: true,
+                  instructions: prompt.instructions,
+                  instructionsHash: CustomPromptStore.instructionsHash(prompt.instructions))
+    }
+}
+
+/// What a run recorded about each prompt it ran, so a run stays readable and reproducible from the
+/// export alone even if the custom prompt is later edited or deleted.
+struct PromptSnapshot: Codable {
+    let id: String
+    let title: String
+    let isCustom: Bool
+    let instructionsHash: String
+}
+
 // MARK: - Scoring
 
 /// Scoring for the Prompt Test Lab. Two numbers per cell:
@@ -77,10 +111,10 @@ enum PromptScoring {
 
 // MARK: - Results
 
-/// One cell of a run: one variant on one case.
+/// One cell of a run: one prompt on one case.
 struct PromptCellResult: Codable {
     let caseId: String
-    /// ApplePromptVariant.rawValue.
+    /// LabPrompt id: a built-in rawValue, or "custom:<uuid>".
     let variant: String
     /// The model's accepted output before PostPolish; nil when the model failed, timed out, was rejected,
     /// or any piece fell back to the rules.
@@ -101,8 +135,11 @@ struct PromptTestRun: Codable, Identifiable {
     var finishedAt: Date?
     var cancelled: Bool
     let testSetVersion: Int
-    /// ApplePromptVariant.rawValues, in the order they ran.
+    /// LabPrompt ids, in the order they ran.
     let variants: [String]
+    /// What each prompt was when the run happened (title + instructions hash); empty for runs
+    /// recorded before custom prompts existed, which only ever ran built-ins.
+    var promptSnapshots: [PromptSnapshot] = []
     var cells: [PromptCellResult]
 }
 
@@ -116,10 +153,20 @@ final class PromptTestLabStore: ObservableObject {
         didSet { persist() }
     }
     @Published private(set) var isRunning = false
-    @Published private(set) var currentVariant = ""
+    @Published private(set) var currentPrompt = ""
     @Published private(set) var currentCaseIndex = 0
     @Published private(set) var completedCells = 0
     @Published private(set) var totalCells = 0
+
+    /// Which prompts participate in a run, by LabPrompt id. Persisted in UserDefaults; absent means
+    /// all built-ins. Custom prompts are included only when checked, so a run never balloons
+    /// silently — each extra prompt is +30 AFM calls. Stale ids (a deleted custom) simply match
+    /// nothing in selectedPrompts.
+    @Published var selectedPromptIds: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(selectedPromptIds), forKey: Prefs.promptLabSelection)
+        }
+    }
 
     private var runTask: Task<Void, Never>?
 
@@ -134,6 +181,11 @@ final class PromptTestLabStore: ObservableObject {
     }
 
     init() {
+        if let saved = UserDefaults.standard.array(forKey: Prefs.promptLabSelection) as? [String] {
+            selectedPromptIds = Set(saved)
+        } else {
+            selectedPromptIds = Set(ApplePromptVariant.allCases.map(\.rawValue))
+        }
         if let url = Bundle.main.url(forResource: "PromptTestCases", withExtension: "json"),
            let data = try? Data(contentsOf: url),
            let file = try? JSONDecoder().decode(PromptTestFile.self, from: data) {
@@ -166,29 +218,55 @@ final class PromptTestLabStore: ObservableObject {
         Dictionary(grouping: cases, by: \.category).mapValues(\.count).sorted { $0.key < $1.key }
     }
 
+    /// Every prompt that can run, built-ins first in enum order, then customs in store order.
+    var allLabPrompts: [LabPrompt] {
+        ApplePromptVariant.allCases.map(LabPrompt.builtIn)
+            + CustomPromptStore.shared.prompts.map(LabPrompt.custom)
+    }
+
+    /// The checked prompts, in run order. Stale ids (a deleted custom) match nothing and drop out.
+    var selectedPrompts: [LabPrompt] {
+        allLabPrompts.filter { selectedPromptIds.contains($0.id) }
+    }
+
+    func setSelected(_ prompt: LabPrompt, _ on: Bool) {
+        if on { selectedPromptIds.insert(prompt.id) } else { selectedPromptIds.remove(prompt.id) }
+    }
+
+    func selectAll() { selectedPromptIds = Set(allLabPrompts.map(\.id)) }
+    func selectBuiltInsOnly() { selectedPromptIds = Set(ApplePromptVariant.allCases.map(\.rawValue)) }
+    func selectCustomsOnly() {
+        selectedPromptIds = Set(CustomPromptStore.shared.prompts.map { "custom:" + $0.id.uuidString })
+    }
+
     func startRun() {
-        guard !isRunning, isAvailable, !cases.isEmpty else { return }
+        let selected = selectedPrompts
+        guard !isRunning, isAvailable, !cases.isEmpty, !selected.isEmpty else { return }
         isRunning = true
         completedCells = 0
-        totalCells = cases.count * ApplePromptVariant.allCases.count
+        totalCells = cases.count * selected.count
         currentCaseIndex = 0
-        currentVariant = ""
-        let variants = ApplePromptVariant.allCases
+        currentPrompt = ""
         let testCases = cases
         let version = testSetVersion
         let startedAt = Date()
         runTask = Task {
             var run = PromptTestRun(id: UUID().uuidString, startedAt: startedAt, finishedAt: nil,
                                     cancelled: false, testSetVersion: version,
-                                    variants: variants.map(\.rawValue), cells: [])
+                                    variants: selected.map(\.id),
+                                    promptSnapshots: selected.map {
+                                        PromptSnapshot(id: $0.id, title: $0.title, isCustom: $0.isCustom,
+                                                       instructionsHash: $0.instructionsHash)
+                                    },
+                                    cells: [])
             // Sequential, one call at a time: foreground Apple Intelligence is unlimited, but a burst of
             // parallel calls would still contend for the model and muddy the timings.
-            for variant in variants {
-                currentVariant = variant.title
+            for prompt in selected {
+                currentPrompt = prompt.title
                 for (index, testCase) in testCases.enumerated() {
                     if Task.isCancelled { break }
                     currentCaseIndex = index + 1
-                    let cell = await runCell(testCase, variant: variant)
+                    let cell = await runCell(testCase, prompt: prompt)
                     if Task.isCancelled { break }
                     run.cells.append(cell)
                     completedCells += 1
@@ -214,8 +292,10 @@ final class PromptTestLabStore: ObservableObject {
     // MARK: - Leaderboard
 
     struct VariantScore: Identifiable {
-        var id: String { variant.rawValue }
-        let variant: ApplePromptVariant
+        var id: String { promptId }
+        let promptId: String
+        let title: String
+        let isCustom: Bool
         let cells: Int
         let failures: Int
         let meanF1: Double
@@ -223,17 +303,31 @@ final class PromptTestLabStore: ObservableObject {
         var exactPct: Double { cells == 0 ? 0 : Double(exactCount) / Double(cells) * 100 }
     }
 
-    /// Ranked by mean token F1 (primary), exact-match % as the tiebreak.
+    /// Ranked by mean token F1 (primary), exact-match % as the tiebreak. Titles come from the run's
+    /// own snapshots; runs recorded before custom prompts existed only ever ran built-ins.
     func leaderboard(for run: PromptTestRun) -> [VariantScore] {
-        run.variants.compactMap { raw in
-            guard let variant = ApplePromptVariant(rawValue: raw) else { return nil }
-            let cells = run.cells.filter { $0.variant == raw }
+        let prompts: [(id: String, title: String, isCustom: Bool)] = run.promptSnapshots.isEmpty
+            ? run.variants.map { id in
+                (id: id, title: ApplePromptVariant(rawValue: id)?.title ?? id, isCustom: false)
+              }
+            : run.promptSnapshots.map { (id: $0.id, title: $0.title, isCustom: $0.isCustom) }
+        return prompts.compactMap { prompt in
+            let cells = run.cells.filter { $0.variant == prompt.id }
             guard !cells.isEmpty else { return nil }
-            return VariantScore(variant: variant, cells: cells.count,
+            return VariantScore(promptId: prompt.id, title: prompt.title, isCustom: prompt.isCustom,
+                                cells: cells.count,
                                 failures: cells.filter { $0.final == nil }.count,
                                 meanF1: cells.map(\.f1).reduce(0, +) / Double(cells.count),
                                 exactCount: cells.filter(\.exactMatch).count)
         }.sorted { ($0.meanF1, $0.exactPct) > ($1.meanF1, $1.exactPct) }
+    }
+
+    /// Display title for a cell's prompt id: the run's snapshot first (what it was when it ran),
+    /// then the live prompt list (it may have been renamed since), then the built-in title.
+    func title(for promptId: String, in run: PromptTestRun?) -> String {
+        if let run, let snap = run.promptSnapshots.first(where: { $0.id == promptId }) { return snap.title }
+        if let live = allLabPrompts.first(where: { $0.id == promptId }) { return live.title }
+        return ApplePromptVariant(rawValue: promptId)?.title ?? promptId
     }
 
     func cells(for run: PromptTestRun, caseId: String) -> [PromptCellResult] {
@@ -247,19 +341,20 @@ final class PromptTestLabStore: ObservableObject {
         case labTimeout
     }
 
-    /// The production AFM path for one case under one variant: LLMPolisher.polish (chunking, validator,
-    /// retry) then PostPolish — exactly the steps AppleFoundationModelEngine.clean performs for a real
-    /// dictation, with only the variant overridden. Style is the current writing style and the vocabulary
-    /// is empty, so runs are comparable across devices.
+    /// The production AFM path for one case under one prompt: LLMPolisher.polish with the prompt's
+    /// instructions (chunking, validator, retry) then PostPolish — exactly the steps
+    /// AppleFoundationModelEngine.clean performs for a real dictation. Style is the current writing
+    /// style and the vocabulary is empty, so runs are comparable across devices.
     private struct Polished {
         let raw: String?
         let final: String?
         let status: String
     }
 
-    private func polishCell(_ testCase: PromptTestCase, variant: ApplePromptVariant) async -> Polished {
+    private func polishCell(_ testCase: PromptTestCase, prompt: LabPrompt) async -> Polished {
         let result = await LLMPolisher.polish(raw: testCase.raw, spokenCommands: true,
-                                              style: StyleStore.current, vocabulary: [], variant: variant)
+                                              style: StyleStore.current, vocabulary: [],
+                                              instructions: prompt.instructions)
         guard let text = result.text else {
             return Polished(raw: result.raw, final: nil, status: result.status)
         }
@@ -267,10 +362,10 @@ final class PromptTestLabStore: ObservableObject {
         return Polished(raw: result.raw, final: final, status: result.status)
     }
 
-    private func runCell(_ testCase: PromptTestCase, variant: ApplePromptVariant) async -> PromptCellResult {
+    private func runCell(_ testCase: PromptTestCase, prompt: LabPrompt) async -> PromptCellResult {
         let start = Date()
         let outcome = await withTaskGroup(of: CellOutcome.self) { group in
-            group.addTask { await .done(self.polishCell(testCase, variant: variant)) }
+            group.addTask { await .done(self.polishCell(testCase, prompt: prompt)) }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(Self.cellTimeoutSeconds * 1_000_000_000))
                 return .labTimeout
@@ -282,14 +377,14 @@ final class PromptTestLabStore: ObservableObject {
         let seconds = Date().timeIntervalSince(start)
         switch outcome {
         case .labTimeout:
-            return PromptCellResult(caseId: testCase.id, variant: variant.rawValue, raw: nil, final: nil,
+            return PromptCellResult(caseId: testCase.id, variant: prompt.id, raw: nil, final: nil,
                                     status: "timed out (15 s lab cap)", exactMatch: false, f1: 0, seconds: seconds)
         case .done(let polished):
             guard let final = polished.final else {
-                return PromptCellResult(caseId: testCase.id, variant: variant.rawValue, raw: polished.raw,
+                return PromptCellResult(caseId: testCase.id, variant: prompt.id, raw: polished.raw,
                                         final: nil, status: polished.status, exactMatch: false, f1: 0, seconds: seconds)
             }
-            return PromptCellResult(caseId: testCase.id, variant: variant.rawValue, raw: polished.raw, final: final,
+            return PromptCellResult(caseId: testCase.id, variant: prompt.id, raw: polished.raw, final: final,
                                     status: polished.status,
                                     exactMatch: PromptScoring.exactMatch(final, testCase.expected),
                                     f1: PromptScoring.tokenF1(final, testCase.expected), seconds: seconds)
@@ -315,7 +410,7 @@ final class PromptTestLabStore: ObservableObject {
 
     var summary: String {
         var lines = ["# Flow Dictate Prompt Test Lab", ""]
-        lines.append("Test set v\(testSetVersion) · \(cases.count) cases · \(ApplePromptVariant.allCases.count) variants")
+        lines.append("Test set v\(testSetVersion) · \(cases.count) cases · \(allLabPrompts.count) prompts available")
         lines.append("App \(BuildInfo.app["version"] ?? "") (\(BuildInfo.app["build"] ?? "")), commit \(BuildInfo.app["commit"] ?? "")")
         guard let run = latestRun else {
             lines.append("No runs yet.")
@@ -323,10 +418,16 @@ final class PromptTestLabStore: ObservableObject {
         }
         let stamp = ISO8601DateFormatter().string(from: run.startedAt)
         lines.append("Run \(stamp) · \(run.cancelled ? "cancelled" : "complete") · \(run.cells.count) cells")
+        let promptLine = run.promptSnapshots.isEmpty
+            ? run.variants.map { ApplePromptVariant(rawValue: $0)?.title ?? $0 }.joined(separator: " · ")
+            : run.promptSnapshots.map { snap in
+                snap.isCustom ? "\(snap.title) (custom, sha \(snap.instructionsHash))" : snap.title
+              }.joined(separator: " · ")
+        lines.append("Prompts: " + promptLine)
         lines.append("")
         lines.append("## Leaderboard (mean token F1)")
         for (i, s) in leaderboard(for: run).enumerated() {
-            lines.append("\(i + 1). \(s.variant.title): F1 \(String(format: "%.1f", s.meanF1 * 100))% · exact \(s.exactCount)/\(s.cells) · failures \(s.failures)")
+            lines.append("\(i + 1). \(s.title)\(s.isCustom ? " (custom)" : ""): F1 \(String(format: "%.1f", s.meanF1 * 100))% · exact \(s.exactCount)/\(s.cells) · failures \(s.failures)")
         }
         for testCase in cases {
             lines.append("")
@@ -334,7 +435,7 @@ final class PromptTestLabStore: ObservableObject {
             lines.append("Raw: \(testCase.raw)")
             lines.append("Expected:\n\(testCase.expected)")
             for cell in cells(for: run, caseId: testCase.id) {
-                let title = ApplePromptVariant(rawValue: cell.variant)?.title ?? cell.variant
+                let title = title(for: cell.variant, in: run)
                 lines.append("\(title): \(cell.final ?? "(no output: \(cell.status))") [F1 \(String(format: "%.2f", cell.f1))\(cell.exactMatch ? ", exact" : "")]")
             }
         }

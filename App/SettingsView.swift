@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var dictation: DictationController
+    @ObservedObject private var customPrompts = CustomPromptStore.shared
     @AppStorage(Prefs.aiPolish) private var aiPolish = true
     @AppStorage(Prefs.spokenPunctuation) private var spokenPunctuation = true
     @AppStorage(Prefs.autoPunctuation) private var autoPunctuation = false
@@ -21,7 +22,8 @@ struct SettingsView: View {
         let onboard: String = CleanupEngines.onboardLLM.isAvailable ? "ready." : CleanupEngines.onboardLLM.unavailableReason
         let apple: String = LLMPolisher.availabilityDescription
         return "On-device model: " + onboard + " Apple Intelligence: " + apple + " Test Lab always runs every engine. " +
-            "The chunk size and prompt only apply when the engine is Apple Intelligence; the prompt variants are for A/B testing the same dictations."
+            "The chunk size and prompt only apply when the engine is Apple Intelligence; the prompt variants are for A/B testing the same dictations. " +
+            "Custom prompts can be added in the Prompt Test Lab (Settings › Developer)."
     }
 
     /// The Qwen model picker only does anything when the on-device engine is selected; Apple Intelligence uses
@@ -69,6 +71,9 @@ struct SettingsView: View {
                 Picker("Apple Intelligence prompt", selection: $applePromptVariant) {
                     ForEach(ApplePromptVariant.allCases, id: \.self) { variant in
                         Text(variant.title).tag(variant.rawValue)
+                    }
+                    ForEach(customPrompts.prompts) { prompt in
+                        Text(prompt.name + " (custom)").tag("custom:" + prompt.id.uuidString)
                     }
                 }
                 .disabled(cleanupEngine != CleanupEngines.appleFM.id)
