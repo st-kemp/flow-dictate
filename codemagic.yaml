@@ -1,0 +1,76 @@
+# Codemagic build for FlowDictate — mirrors .github/workflows/build.yml.
+# Free plan: 500 macOS M2 minutes/month, single user, one build at a time.
+# Builds are started by hand from the Codemagic web UI (Start new build ->
+# branch main -> workflow "Build IPA"); there is no automatic push trigger.
+# Xcode is pinned to 26.x: the app uses LanguageModelSession.GenerationError,
+# which is unavailable when built with the Xcode 27 SDK.
+workflows:
+  build-ipa:
+    name: Build IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 26.6
+      vars:
+        LANG: en_US.UTF-8
+    scripts:
+      - name: Cleanup unit tests
+        script: swift test --package-path Packages/FlowCleanup
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate Xcode project
+        script: xcodegen generate
+      - name: Archive (unsigned)
+        script: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies -project FlowDictate.xcodeproj -scheme FlowDictate
+          xcodebuild archive \
+            -project FlowDictate.xcodeproj \
+            -scheme FlowDictate \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$CM_BUILD_DIR/FlowDictate.xcarchive" \
+            -skipMacroValidation -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            FD_GIT_COMMIT="$(git rev-parse --short=7 HEAD)" \
+            | tee "$CM_BUILD_DIR/xcodebuild.log" | grep -E 'error:|warning:|ARCHIVE' || true
+          test -d "$CM_BUILD_DIR/FlowDictate.xcarchive/Products/Applications/FlowDictate.app"
+      - name: Package IPA
+        script: |
+          set -euo pipefail
+          APP="$CM_BUILD_DIR/FlowDictate.xcarchive/Products/Applications/FlowDictate.app"
+          test -d "$APP/PlugIns/FlowKeyboard.appex" || { echo "Keyboard extension missing from app bundle"; exit 1; }
+
+          # 1) Plain unsigned IPA.
+          mkdir -p "$CM_BUILD_DIR/unsigned/Payload"
+          cp -R "$APP" "$CM_BUILD_DIR/unsigned/Payload/"
+          (cd "$CM_BUILD_DIR/unsigned" && zip -qry "$CM_BUILD_DIR/FlowDictate-unsigned.ipa" Payload)
+
+          # 2) Same app with an ad-hoc signature that carries the App Group entitlement, so
+          #    re-signing tools (Sideloadly) can see it and register the group. Recommended one.
+          GROUP=$(/usr/libexec/PlistBuddy -c "Print :FDAppGroupID" "$APP/Info.plist")
+          cat > "$CM_BUILD_DIR/entitlements.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>com.apple.security.application-groups</key><array><string>$GROUP</string></array>
+          </dict></plist>
+          EOF
+          mkdir -p "$CM_BUILD_DIR/adhoc/Payload"
+          cp -R "$APP" "$CM_BUILD_DIR/adhoc/Payload/"
+          A="$CM_BUILD_DIR/adhoc/Payload/FlowDictate.app"
+          # Embedded frameworks (llama.cpp, WhisperKit dependencies) get a plain ad-hoc signature first.
+          if [ -d "$A/Frameworks" ]; then
+            find "$A/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' F; do
+              codesign --force --sign - "$F"
+            done
+          fi
+          codesign --force --sign - --entitlements "$CM_BUILD_DIR/entitlements.plist" "$A/PlugIns/FlowKeyboard.appex"
+          codesign --force --sign - --entitlements "$CM_BUILD_DIR/entitlements.plist" "$A"
+          (cd "$CM_BUILD_DIR/adhoc" && zip -qry "$CM_BUILD_DIR/FlowDictate.ipa" Payload)
+          ls -la "$CM_BUILD_DIR"/*.ipa
+          echo "App bundle size:"; du -sh "$APP" "$APP/Frameworks" 2>/dev/null || true
+    artifacts:
+      - FlowDictate.ipa
+      - FlowDictate-unsigned.ipa
+      - xcodebuild.log
