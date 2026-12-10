@@ -98,6 +98,14 @@ final class KeyboardViewController: UIInputViewController {
         checkForResult(trigger: "appear")
         updateAutoShift()
         writeDiagnosticsReport()
+        // Diagnostic probe (armed in Developer settings): one 10-call AFM burst in this process, only
+        // while idle — never while recording or processing, and never more than once per arming.
+        Task { [weak self] in
+            await AFMProbeRunner.runIfArmed(isBusy: { [weak self] in
+                guard let self else { return true }
+                return self.effectiveState == .recording || self.effectiveState == .processing
+            })
+        }
         pollTimer?.invalidate()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -544,6 +552,7 @@ final class KeyboardViewController: UIInputViewController {
         if hasFullAccess {
             lines.append(DiagLine(label: "Clipboard", value: PasteboardHandoff.hasMarker ? "has a Flow Dictate result" : "no Flow Dictate result"))
         }
+        lines.append(DiagLine(label: "AFM probe", value: AFMProbeResult.summary() ?? "no probe run yet", status: AFMProbeResult.status))
         for e in KeyboardEventLog.recent(limit: 6) { lines.append(DiagLine(label: "Keyboard event", value: e)) }
         return lines
     }

@@ -14,6 +14,8 @@ struct SettingsView: View {
     @AppStorage(Prefs.appleChunkSize) private var appleChunkSize = AppleChunkSize.standard.rawValue
     @AppStorage(Prefs.applePromptVariant) private var applePromptVariant = ApplePromptVariant.detailedV2.rawValue
     @AppStorage(Prefs.speechEngine) private var speechEngine = SpeechEngines.defaultID
+    /// Diagnostic probe arming lives in the shared container (not UserDefaults), so the keyboard can see it.
+    @State private var probeArmed = AFMProbeArm.isArmed
 
     private var cleanupFooter: String {
         let onboard: String = CleanupEngines.onboardLLM.isAvailable ? "ready." : CleanupEngines.onboardLLM.unavailableReason
@@ -109,6 +111,19 @@ struct SettingsView: View {
 
             Section("Developer") {
                 Toggle("Save audio in Test Lab (.m4a)", isOn: $saveAudio)
+                Toggle("Arm keyboard AFM probe", isOn: Binding(
+                    get: { probeArmed },
+                    set: { new in
+                        probeArmed = new
+                        if !AFMProbeArm.setArmed(new) { probeArmed = false }
+                    }
+                ))
+                .accessibilityIdentifier("armAFMProbeToggle")
+                Text("Diagnostic: the next time the keyboard opens while idle, it makes 10 Apple Intelligence calls from the keyboard process and logs whether they were rate-limited. " +
+                     (AFMProbeResult.summary() ?? "No probe run yet.") +
+                     " Latch the app first: engine Apple Intelligence, dictate once every 1–2 minutes for ~25 minutes until Diagnostics shows a rate limit, then arm this and open the keyboard. Needs the shared App Group (AltStore install).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 NavigationLink {
                     TestLabView()
                 } label: {
@@ -123,6 +138,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+        .onAppear { probeArmed = AFMProbeArm.isArmed }
     }
 }
 

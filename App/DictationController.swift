@@ -484,6 +484,11 @@ final class DictationController: ObservableObject {
         lines.append(DiagLine(label: "Last model run", value: llamaStatus.lastRun))
         lines.append(DiagLine(label: "Speech engine", value: Prefs.string(Prefs.speechEngine, default: SpeechEngines.defaultID) + " / Whisper " + WhisperStore.shared.summary))
         lines.append(DiagLine(label: "Last result hand-off", value: lastHandoffReport))
+        lines.append(DiagLine(label: "AFM background state", value: AFMProbeState.summary() ?? "no rate-limited error recorded"))
+        lines.append(DiagLine(label: "AFM keyboard probe", value: AFMProbeResult.summary() ?? "no probe run yet", status: AFMProbeResult.status))
+        if let probeDetail = AFMProbeResult.detail {
+            lines.append(DiagLine(label: "AFM probe calls", value: probeDetail))
+        }
         let events = KeyboardEventLog.recent(limit: 8)
         lines.append(DiagLine(label: "Keyboard hand-off log", value: events.isEmpty ? "none (keyboard hasn't logged, or no shared container)" : events.joined(separator: " | ")))
         if let kb = SharedFiles.read("diag-keyboard.json") {

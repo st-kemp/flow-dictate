@@ -250,6 +250,12 @@ enum LLMPolisher {
             return .text(response.content.text)
         } catch let error as LanguageModelSession.GenerationError {
             if case .exceededContextWindowSize = error { return .contextExceeded }
+            // Record the background rate limit for Diagnostics: the probe result is only meaningful if the
+            // app was latched when the keyboard burst ran. Matched on the error string because the case
+            // shape differs between the iOS 26 and iOS 27 error types.
+            if String(describing: error).contains("rateLimited") {
+                AFMProbeState.recordRateLimited(String(describing: error).prefix(200).description)
+            }
             return .failed(String(describing: error).prefix(120).description)
         } catch {
             return .failed(String(describing: error).prefix(120).description)
