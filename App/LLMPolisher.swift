@@ -92,6 +92,13 @@ enum LLMPolisher {
         /// The model's accepted output before PostPolish (nil when a piece fell back to the rules or failed).
         /// The Prompt Test Lab records this as the raw model output; production callers ignore it.
         let raw: String? = nil
+        /// Explicit init: the synthesized memberwise init did not expose `raw:` on this toolchain
+        /// (builds #6/#7 both failed with "extra argument 'raw' in call"), so spell it out.
+        init(text: String?, status: String, raw: String? = nil) {
+            self.text = text
+            self.status = status
+            self.raw = raw
+        }
     }
 
     static var isAvailable: Bool {
