@@ -184,9 +184,9 @@ public enum PostPolish {
 
     /// Splits one long block into paragraphs: at topic markers once a paragraph has some length, and at a length cap.
     /// The sentence floor is 2, not 4: a blurt is often two or three very long sentences, and the 55-word total
-    /// plus the length cap already keep short texts intact. The cap is 40 words: at 60, a two-sentence blurt
-    /// (~105 words) never split because the second sentence starts below the cap; at 40 it does, and the
-    /// lab set shows no other case changes at either value.
+    /// plus the length cap already keep short texts intact. The cap is 30 words: at 60, a two-sentence blurt
+    /// (~105 words) never split because the second sentence starts below the cap; at 40 it does, and 30 also
+    /// catches a 33-word lead-in (blurt-03's third sentence). The lab set shows no other case changes at 30.
     static func paragraphize(_ text: String) -> String {
         guard !text.contains("\n") else { return text }
         let sentences = PolishChunker.splitSentences(text)
@@ -196,7 +196,7 @@ public enum PostPolish {
         var words = 0
         for s in sentences {
             let n = PolishChunker.wordCount(s)
-            if words >= 25, startsParagraph(s) || words >= 40 {
+            if words >= 25, startsParagraph(s) || words >= 30 {
                 paragraphs.append([])
                 words = 0
             }
