@@ -168,6 +168,8 @@ public enum PostPolish {
         "on the other hand", "my plan", "so my plan", "also", "anyway", "anyways", "finally", "lastly", "overall",
         "meanwhile", "in the meantime", "separately", "one more thing", "another thing", "by the way", "as for",
         "after that", "afterwards", "that said", "however", "next", "first of all", "to start", "in short",
+        // Everyday blurt transitions: a long spoken thought usually changes topic on one of these.
+        "then", "and then", "honestly", "but", "so",
     ]
 
     static func startsParagraph(_ sentence: String) -> Bool {
@@ -181,16 +183,20 @@ public enum PostPolish {
     }
 
     /// Splits one long block into paragraphs: at topic markers once a paragraph has some length, and at a length cap.
+    /// The sentence floor is 2, not 4: a blurt is often two or three very long sentences, and the 55-word total
+    /// plus the length cap already keep short texts intact. The cap is 40 words: at 60, a two-sentence blurt
+    /// (~105 words) never split because the second sentence starts below the cap; at 40 it does, and the
+    /// lab set shows no other case changes at either value.
     static func paragraphize(_ text: String) -> String {
         guard !text.contains("\n") else { return text }
         let sentences = PolishChunker.splitSentences(text)
         let total = sentences.reduce(0) { $0 + PolishChunker.wordCount($1) }
-        guard sentences.count >= 4, total >= 55 else { return text }
+        guard sentences.count >= 2, total >= 55 else { return text }
         var paragraphs: [[String]] = [[]]
         var words = 0
         for s in sentences {
             let n = PolishChunker.wordCount(s)
-            if words >= 25, startsParagraph(s) || words >= 60 {
+            if words >= 25, startsParagraph(s) || words >= 40 {
                 paragraphs.append([])
                 words = 0
             }
