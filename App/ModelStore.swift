@@ -3,45 +3,81 @@ import Foundation
 import UIKit
 
 /// The onboard cleanup models (GGUF files for llama.cpp). Values from flowdictate-evals docs/llm-integration.md.
+///
+/// Split-brain by design (2026-12-11): the fine-tuned Qwen3-4B (ft4, held-out 88.1% match-only vs 85.1% same-guard
+/// stock) is the in-app model on Metal; keyboard sessions always run the stock Qwen2.5 1.5B on the CPU (iOS bans
+/// GPU work in the background and the 4B is too big/slow for that path). The ft4 file is Stephen's own fine-tune,
+/// so it has no public download URL: it arrives by Files import or a URL he pastes himself.
 enum LLMModel: String, CaseIterable, Identifiable {
+    case qwen4ft = "qwen3-4b-flowft4-q4_k_m"
+    case qwen4stock = "qwen3-4b-q4_k_m"
     case qwen15 = "qwen2.5-1.5b-instruct-q4_k_m"
     case qwen05 = "qwen2.5-0.5b-instruct-q4_k_m"
 
     var id: String { rawValue }
     static let defaultModel = LLMModel.qwen15
+    /// The model keyboard (background, CPU-only) sessions always use, whatever is selected for in-app cleanup.
+    static let keyboardModel = LLMModel.qwen15
 
     var fileName: String { rawValue + ".gguf" }
     var title: String {
         switch self {
-        case .qwen15: return "Qwen2.5 1.5B (best)"
+        case .qwen4ft: return "Qwen3 4B fine-tuned (best, in-app)"
+        case .qwen4stock: return "Qwen3 4B stock (in-app)"
+        case .qwen15: return "Qwen2.5 1.5B (keyboard + fallback)"
         case .qwen05: return "Qwen2.5 0.5B (fast, weaker)"
         }
     }
-    var url: URL {
+    var detail: String {
         switch self {
+        case .qwen4ft: return "Stephen's ft4 fine-tune. Best cleanup quality; runs on the GPU while the app is open. Import the .gguf from Files or paste a download URL."
+        case .qwen4stock: return "Stock Qwen3-4B, for comparing against the fine-tune in the Test Lab. GPU while the app is open."
+        case .qwen15: return "Always used for keyboard dictation (CPU, background) and as the fallback when a 4B model is missing."
+        case .qwen05: return "Smallest and fastest, noticeably weaker cleanup."
+        }
+    }
+    /// 4B models only run in the foreground on Metal; background/keyboard cleanup falls back to the 1.5B.
+    var foregroundOnly: Bool { self == .qwen4ft || self == .qwen4stock }
+    /// Public download URL, or nil when the file must be imported / fetched from a user-pasted URL (ft4).
+    var url: URL? {
+        switch self {
+        case .qwen4ft: return nil
+        case .qwen4stock: return URL(string: "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf")!
         case .qwen15: return URL(string: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf")!
         case .qwen05: return URL(string: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf")!
         }
     }
     var bytes: Int64 {
         switch self {
+        case .qwen4ft: return 2_497_279_008
+        case .qwen4stock: return 2_497_281_312
         case .qwen15: return 1_117_320_736
         case .qwen05: return 491_400_032
         }
     }
     var sha256: String {
         switch self {
+        case .qwen4ft: return "ebfb1d0d75d2eb05f45bd84a044982b65d7f905d62ae8faae4d70e19abdfca81"
+        case .qwen4stock: return "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a"
         case .qwen15: return "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
         case .qwen05: return "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
         }
     }
     var sizeText: String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 
-    /// The model chosen in Settings.
+    /// The model chosen in Settings for in-app cleanup.
     static var selected: LLMModel { LLMModel(rawValue: Prefs.string(Prefs.llmModel, default: defaultModel.rawValue)) ?? defaultModel }
+
+    /// A download URL the user pasted for this model (ft4), remembered across launches.
+    var customURL: String? {
+        get { UserDefaults.standard.string(forKey: "modelCustomURL." + rawValue) }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: "modelCustomURL." + rawValue) }
+    }
 }
 
-/// Where model files live: Application Support/Models, excluded from iCloud/iTunes backup.
+/// Where model files live: the app container's Application Support/Models, excluded from iCloud/iTunes backup.
+/// Deliberately NOT the App Group container: the keyboard extension never loads Qwen (memory limit), so there is
+/// no reason to put multi-GB files in the shared container.
 enum ModelFiles {
     static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -157,9 +193,22 @@ final class ModelDownloader: NSObject, ObservableObject {
 
     var isBusy: Bool { states.values.contains { if case .downloading = $0 { return true }; if case .verifying = $0 { return true }; return false } }
 
-    func start(_ model: LLMModel, allowCellular: Bool) {
+    /// Starts (or resumes) a download. `customURL` is a user-pasted URL for models with no public one (ft4);
+    /// it is remembered, and changing it discards any resume data from the old URL.
+    func start(_ model: LLMModel, allowCellular: Bool, customURL: String? = nil) {
         guard tasks[model] == nil else { return }
         if ModelFiles.readyURL(for: model) != nil { states[model] = .ready; return }
+        if let customURL {
+            let trimmed = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != model.customURL {
+                try? FileManager.default.removeItem(at: ModelFiles.resumeDataURL(for: model))
+                model.customURL = trimmed
+            }
+        }
+        guard let downloadURL = model.customURL.flatMap(URL.init(string:)) ?? model.url else {
+            states[model] = .failed("No download URL for this model yet. Paste one, or import the .gguf from Files.")
+            return
+        }
         let config = URLSessionConfiguration.default
         config.allowsCellularAccess = allowCellular
         config.allowsExpensiveNetworkAccess = allowCellular
@@ -173,7 +222,7 @@ final class ModelDownloader: NSObject, ObservableObject {
         if let data = try? Data(contentsOf: resumeURL), !data.isEmpty {
             task = session.downloadTask(withResumeData: data)
         } else {
-            task = session.downloadTask(with: model.url)
+            task = session.downloadTask(with: downloadURL)
         }
         try? FileManager.default.removeItem(at: resumeURL)
         task.taskDescription = model.rawValue
@@ -221,10 +270,10 @@ final class ModelDownloader: NSObject, ObservableObject {
             return
         }
         if scoped { url.stopAccessingSecurityScopedResource() }
-        verifyAndInstall(temp, as: model)
+        verifyAndInstall(temp, as: model, selectOnSuccess: true)
     }
 
-    private func verifyAndInstall(_ file: URL, as model: LLMModel) {
+    private func verifyAndInstall(_ file: URL, as model: LLMModel, selectOnSuccess: Bool = false) {
         states[model] = .verifying(fraction: 0)
         Task.detached(priority: .utility) {
             do {
@@ -235,7 +284,11 @@ final class ModelDownloader: NSObject, ObservableObject {
                         Task { @MainActor in ModelDownloader.shared.states[model] = .verifying(fraction: f) }
                     }
                 }
-                await MainActor.run { ModelDownloader.shared.states[model] = .ready }
+                await MainActor.run {
+                    ModelDownloader.shared.states[model] = .ready
+                    // An imported model becomes the in-app selection right away (importing the ft4 is a deliberate act).
+                    if selectOnSuccess { UserDefaults.standard.set(model.rawValue, forKey: Prefs.llmModel) }
+                }
             } catch {
                 try? FileManager.default.removeItem(at: file)
                 let message = error.localizedDescription

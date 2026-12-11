@@ -2,45 +2,70 @@ import Foundation
 import FlowCleanup
 import UIKit
 
-/// Onboard open model (Qwen2.5 via llama.cpp), the default cleanup engine from v4.
+/// Onboard open model (Qwen via llama.cpp), the default cleanup engine from v4.
 ///
-/// Hybrid, exactly like the eval's "hybrid + guard" config: rules first (TextCleaner), then the model with prompt v4 fed
+/// Hybrid, exactly like the eval's "hybrid + guard" config: rules first (TextCleaner), then the model with prompt v5 fed
 /// the rules output, then OutputGuard (word retention / length / novel words against the rules output) and the
 /// correction-word validator; a chunk that fails, errors or times out keeps the rules output. PostPolish last.
-/// Until the model is downloaded and verified the engine reports itself unavailable and the pipeline uses the rules.
+/// Until a model is downloaded and verified the engine reports itself unavailable and the pipeline uses the rules.
+///
+/// Which model runs (v4.2): the Settings selection in the foreground (the fine-tuned 4B on Metal); keyboard /
+/// background sessions always run the stock 1.5B on the CPU. If the wanted model is missing or corrupt, the 1.5B
+/// takes over, then the rules — insertion is never blocked.
 struct OnboardLLMEngine: CleanupEngine {
     let id = "onboard-llm"
     var displayName: String { "On-device model (" + LLMModel.selected.title + ")" }
 
-    var isAvailable: Bool { LlamaRunner.isCompiledIn && ModelFiles.readyURL(for: LLMModel.selected) != nil }
+    var isAvailable: Bool {
+        LlamaRunner.isCompiledIn
+            && (ModelFiles.readyURL(for: LLMModel.selected) != nil
+                || ModelFiles.readyURL(for: LLMModel.keyboardModel) != nil)
+    }
 
     var unavailableReason: String {
         if !LlamaRunner.isCompiledIn { return "llama.cpp isn't in this build (Simulator)." }
         return "Model not downloaded yet (Settings > Cleanup model)."
     }
 
-    /// Per-chunk deadline: 8 s on Metal (the eval's limit), longer on the slower CPU backend.
-    static func timeout(words: Int, gpu: Bool) -> Double {
+    /// The model that should run for this backend, with its verified file. Foreground: the Settings selection.
+    /// Background/keyboard: the 1.5B (a foreground-only 4B never runs on the CPU path). A missing wanted model
+    /// falls back to the 1.5B; nil means no verified model at all (rules only).
+    static func resolvedModel(gpu: Bool) -> (model: LLMModel, url: URL, fellBack: Bool)? {
+        let wanted = gpu || !LLMModel.selected.foregroundOnly ? LLMModel.selected : LLMModel.keyboardModel
+        if let url = ModelFiles.readyURL(for: wanted) { return (wanted, url, false) }
+        if wanted != LLMModel.keyboardModel, let url = ModelFiles.readyURL(for: LLMModel.keyboardModel) {
+            return (LLMModel.keyboardModel, url, true)
+        }
+        return nil
+    }
+
+    /// Per-chunk deadline. The 4B generates roughly half the 1.5B's tokens/sec on Metal, so it gets a longer
+    /// leash (quality over latency); the CPU path only ever runs the 1.5B.
+    static func timeout(words: Int, gpu: Bool, model: LLMModel) -> Double {
+        if gpu && model.foregroundOnly { return 12.0 + Double(words) * 0.05 }
         let base = gpu ? 8.0 : 15.0
         return base + Double(words) * (gpu ? 0.03 : 0.08)
     }
 
     func clean(_ request: CleanupRequest) async -> EngineRun {
         let start = Date()
-        let model = LLMModel.selected
-        var detail: [String: String] = ["model": model.rawValue, "prompt": LLMPromptV5.version]
-        guard LlamaRunner.isCompiledIn, let url = ModelFiles.readyURL(for: model) else {
+        var detail: [String: String] = ["requestedModel": LLMModel.selected.rawValue, "prompt": LLMPromptV5.version]
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        let gpu = LLMBackendPolicy.useGPU(appActive: active, keyboardSession: Self.keyboardSession)
+        detail["backend"] = gpu ? "metal" : "cpu"
+        guard LlamaRunner.isCompiledIn, let resolved = Self.resolvedModel(gpu: gpu) else {
             detail["fallback"] = "unavailable"
             return EngineRun(engine: id, text: nil, status: unavailableReason + " Rules used.",
                              seconds: Date().timeIntervalSince(start), detail: detail)
         }
+        let model = resolved.model
+        let url = resolved.url
+        detail["model"] = model.rawValue
+        if resolved.fellBack { detail["fallback"] = "selected model missing; " + model.rawValue + " used" }
         let rules = TextPipeline.rules(request.raw, spokenPunctuation: request.spokenPunctuation, vocabulary: request.vocabulary)
         guard !rules.isEmpty else {
             return EngineRun(engine: id, text: nil, status: "Nothing to clean.", seconds: 0, detail: detail)
         }
-        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-        let gpu = LLMBackendPolicy.useGPU(appActive: active, keyboardSession: Self.keyboardSession)
-        detail["backend"] = gpu ? "metal" : "cpu"
 
         let chunks = PolishChunker.chunks(rules, target: 110, max: 150)
         var pieces: [String] = []
@@ -49,8 +74,8 @@ struct OnboardLLMEngine: CleanupEngine {
         var tokensOut = 0, prefill = 0, generate = 0, load = 0
         var cached = true
         // Overall budget for all chunks (review finding): a long dictation can't sit in "Cleaning up" for minutes. Chunks
-        // that don't fit keep the rules text, and the status line says so.
-        let budget = gpu ? 30.0 : 45.0
+        // that don't fit keep the rules text, and the status line says so. The 4B gets more room than the 1.5B.
+        let budget = gpu ? (model.foregroundOnly ? 45.0 : 30.0) : 45.0
         for chunk in chunks {
             let words = PolishChunker.wordCount(chunk)
             let left = budget - Date().timeIntervalSince(start)
@@ -60,7 +85,7 @@ struct OnboardLLMEngine: CleanupEngine {
                 pieces.append(chunk)
                 continue
             }
-            let timeout = min(Self.timeout(words: words, gpu: gpu), left)
+            let timeout = min(Self.timeout(words: words, gpu: gpu, model: model), left)
             do {
                 // Grammar over the raw transcript and this chunk's rules text (AllowedWordsGrammar).
                 let grammar = AllowedWordsGrammar.build(transcript: request.raw, rules: chunk)
@@ -102,11 +127,12 @@ struct OnboardLLMEngine: CleanupEngine {
         let joined = ChunkJoin.join(pieces)
         let text = PostPolish.finish(joined, paragraphs: true, fixQuestions: !TextPipeline.rawHasQuestion(request.raw))
         let status: String
+        let modelNote = resolved.fellBack ? " (" + LLMModel.selected.title + " not downloaded; " + model.title + " used)" : ""
         if usedModel == chunks.count {
             let backend = gpu ? "Metal" : "CPU"
-            status = "On-device model (\(backend), \(String(format: "%.1f", seconds)) s)."
+            status = "On-device model (\(backend), \(String(format: "%.1f", seconds)) s).\(modelNote)"
         } else {
-            status = "On-device model for \(usedModel) of \(chunks.count) parts; rules for the rest (\(reasons.joined(separator: ", ")))."
+            status = "On-device model for \(usedModel) of \(chunks.count) parts; rules for the rest (\(reasons.joined(separator: ", "))).\(modelNote)"
         }
         return EngineRun(engine: id, text: text, status: status, seconds: seconds, detail: detail)
     }
@@ -121,11 +147,11 @@ struct OnboardLLMEngine: CleanupEngine {
     /// background; does nothing when the right backend is already loaded.
     static func warmUp() {
         guard LlamaRunner.isCompiledIn, Prefs.bool(Prefs.aiPolish),
-              Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID) == "onboard-llm",
-              let url = ModelFiles.readyURL(for: LLMModel.selected) else { return }
+              Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID) == "onboard-llm" else { return }
         Task { @MainActor in
             let gpu = LLMBackendPolicy.useGPU(appActive: UIApplication.shared.applicationState == .active, keyboardSession: keyboardSession)
-            Task.detached(priority: .utility) { _ = try? await LlamaRunner.shared.prepare(path: url.path, gpu: gpu) }
+            guard let resolved = resolvedModel(gpu: gpu) else { return }
+            Task.detached(priority: .utility) { _ = try? await LlamaRunner.shared.prepare(path: resolved.url.path, gpu: gpu) }
         }
     }
 

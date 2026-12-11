@@ -1,42 +1,66 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Download / progress / import / delete for the onboard cleanup model. Used in Settings and the v4 onboarding sheet.
+/// Model manager: every onboard cleanup model with its size, state, and actions. The checkmark is the model
+/// used for in-app (foreground) cleanup; keyboard dictation always uses the stock 1.5B on the CPU, whatever is
+/// selected here. Used in Settings and the v4 onboarding sheet.
 struct OnboardModelSection: View {
     @ObservedObject private var downloader = ModelDownloader.shared
     @AppStorage(Prefs.llmModel) private var modelID = LLMModel.defaultModel.rawValue
     @AppStorage(Prefs.allowCellularDownload) private var allowCellular = false
     @State private var importing = false
+    @State private var pastedURLs: [String: String] = [:]
     var showsPicker = true
 
-    private var model: LLMModel { LLMModel(rawValue: modelID) ?? .defaultModel }
-
     var body: some View {
-        if showsPicker {
-            Picker("Model", selection: $modelID) {
-                ForEach(LLMModel.allCases) { Text($0.title).tag($0.rawValue) }
-            }
-            .onChange(of: modelID) { _, _ in Task { await LlamaRunner.shared.unload() } }
+        ForEach(LLMModel.allCases) { model in
+            modelRow(model)
         }
-        statusRow
-            .accessibilityIdentifier("modelStatus")
         Toggle("Allow cellular data", isOn: $allowCellular)
-        buttons
+        Button("Import .gguf from Files") { importing = true }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
                 if case .success(let url) = result { downloader.importFile(url) }
             }
+        Text("Keyboard dictation always uses the Qwen2.5 1.5B on the CPU (iOS bans GPU work in the background); the 4B models run only while the app is open. If the selected model isn't downloaded, cleanup falls back to the 1.5B, then to the rules. Imports and downloads are verified with SHA-256 before use; downloads can be paused and resumed.")
+            .font(.caption)
+            .foregroundStyle(Color.secondary)
     }
 
-    @ViewBuilder private var statusRow: some View {
+    @ViewBuilder private func modelRow(_ model: LLMModel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                modelID = model.rawValue
+                Task { await LlamaRunner.shared.unload() }
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: modelID == model.rawValue ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(modelID == model.rawValue ? Color.accentColor : Color.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.title).foregroundStyle(Color.primary)
+                        Text(model.detail).font(.caption).foregroundStyle(Color.secondary)
+                    }
+                    Spacer()
+                    Text(model.sizeText).font(.caption).foregroundStyle(Color.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("model-" + model.rawValue)
+            statusRow(model)
+            buttons(model)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder private func statusRow(_ model: LLMModel) -> some View {
         switch downloader.state(model) {
         case .missing:
-            Label(missingText, systemImage: "arrow.down.circle")
+            Label("Not downloaded.", systemImage: "arrow.down.circle").font(.callout)
         case .paused:
-            Label("Paused. Resume continues where it stopped.", systemImage: "pause.circle")
+            Label("Paused. Resume continues where it stopped.", systemImage: "pause.circle").font(.callout)
         case .downloading(let f, let received):
             VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: f)
-                Text(progressText(f, received)).font(.caption)
+                Text(progressText(model, f, received)).font(.caption)
             }
         case .verifying(let f):
             VStack(alignment: .leading, spacing: 4) {
@@ -44,31 +68,23 @@ struct OnboardModelSection: View {
                 Text("Verifying checksum (SHA-256)…").font(.caption)
             }
         case .ready:
-            Label(readyText, systemImage: "checkmark.circle.fill").foregroundStyle(Color.green)
+            Label(readyText, systemImage: "checkmark.circle.fill").foregroundStyle(Color.green).font(.callout)
         case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(Color.orange)
+            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(Color.orange).font(.callout)
         }
-    }
-
-    private var missingText: String {
-        let size: String = model.sizeText
-        return "Not downloaded (" + size + "). Rules are used until it is."
     }
 
     private var readyText: String {
         LlamaRunner.isCompiledIn ? "Ready (verified)" : "Downloaded, but this build has no llama.cpp (Simulator)"
     }
 
-    private func progressText(_ f: Double, _ received: Int64) -> String {
+    private func progressText(_ model: LLMModel, _ f: Double, _ received: Int64) -> String {
         let got: String = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
-        let total: String = model.sizeText
         let percent: String = String(Int(f * 100))
-        return "Downloading " + got + " of " + total + " (" + percent + "%)"
+        return "Downloading " + got + " of " + model.sizeText + " (" + percent + "%)"
     }
 
-    private var downloadTitle: String { "Download " + model.sizeText }
-
-    @ViewBuilder private var buttons: some View {
+    @ViewBuilder private func buttons(_ model: LLMModel) -> some View {
         switch downloader.state(model) {
         case .downloading:
             Button("Pause download") { downloader.pause(model) }
@@ -81,10 +97,30 @@ struct OnboardModelSection: View {
                 .accessibilityIdentifier("downloadModel")
             Button("Delete partial download", role: .destructive) { downloader.delete(model) }
         case .missing, .failed:
-            Button(downloadTitle) { downloader.start(model, allowCellular: allowCellular) }
-                .accessibilityIdentifier("downloadModel")
-            Button("Import .gguf from Files") { importing = true }
+            if model.url != nil {
+                Button("Download " + model.sizeText) { downloader.start(model, allowCellular: allowCellular) }
+                    .accessibilityIdentifier("downloadModel")
+            } else {
+                // No public URL (Stephen's fine-tune): import from Files, or paste a URL he hosts himself.
+                TextField("Paste a download URL for this model", text: urlBinding(model))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .font(.callout)
+                Button("Download from pasted URL") {
+                    downloader.start(model, allowCellular: allowCellular, customURL: pastedURLs[model.rawValue] ?? "")
+                }
+                .disabled((pastedURLs[model.rawValue] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("downloadModelFromURL")
+            }
         }
+    }
+
+    private func urlBinding(_ model: LLMModel) -> Binding<String> {
+        Binding(
+            get: { pastedURLs[model.rawValue] ?? model.customURL ?? "" },
+            set: { pastedURLs[model.rawValue] = $0 }
+        )
     }
 }
 
@@ -141,7 +177,7 @@ struct OnboardingV4Sheet: View {
                     OnboardModelSection(showsPicker: true)
                 }
                 Section {
-                    Text("You can pause, resume, switch to the smaller fast model, or delete it later in Settings > Cleanup model.")
+                    Text("You can pause, resume, switch models, or delete them later in Settings > Cleanup model. Keyboard dictation always uses the 1.5B model on the CPU; a 4B model only runs while the app is open.")
                         .font(.footnote).foregroundStyle(Color.secondary)
                 }
             }

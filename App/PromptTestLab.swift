@@ -43,6 +43,16 @@ struct LabPrompt: Identifiable, Hashable {
                   instructions: prompt.instructions,
                   instructionsHash: CustomPromptStore.instructionsHash(prompt.instructions))
     }
+
+    /// Targeted-run convention: a custom prompt named exactly "targeted:<caseId>" (e.g. "targeted:blurt-01")
+    /// runs ONLY on that case. This is how a pack of per-case targeted prompts (one per lab case, written
+    /// from that case's raw transcript) is evaluated in 96 cells instead of 96 x 96. Any other title runs
+    /// over every case, as before.
+    var targetedCaseId: String? {
+        guard isCustom, title.hasPrefix("targeted:") else { return nil }
+        let caseId = String(title.dropFirst("targeted:".count)).trimmingCharacters(in: .whitespaces)
+        return caseId.isEmpty ? nil : caseId
+    }
 }
 
 /// What a run recorded about each prompt it ran, so a run stays readable and reproducible from the
@@ -239,15 +249,26 @@ final class PromptTestLabStore: ObservableObject {
         selectedPromptIds = Set(CustomPromptStore.shared.prompts.map { "custom:" + $0.id.uuidString })
     }
 
+    /// The cases a prompt runs on: its one targeted case, or every case. A targeted prompt naming a case
+    /// that doesn't exist runs zero cells (and drops out of the leaderboard).
+    func cases(for prompt: LabPrompt) -> [PromptTestCase] {
+        guard let caseId = prompt.targetedCaseId else { return cases }
+        return cases.filter { $0.id == caseId }
+    }
+
+    /// Cells the next run will execute (targeted prompts count once each, not once per case).
+    var plannedCellCount: Int { selectedPrompts.reduce(0) { $0 + cases(for: $1).count } }
+
     func startRun() {
         let selected = selectedPrompts
-        guard !isRunning, isAvailable, !cases.isEmpty, !selected.isEmpty else { return }
+        let plan: [(prompt: LabPrompt, cases: [PromptTestCase])] = selected.map { ($0, cases(for: $0)) }
+        let total = plan.reduce(0) { $0 + $1.cases.count }
+        guard !isRunning, isAvailable, !cases.isEmpty, total > 0 else { return }
         isRunning = true
         completedCells = 0
-        totalCells = cases.count * selected.count
+        totalCells = total
         currentCaseIndex = 0
         currentPrompt = ""
-        let testCases = cases
         let version = testSetVersion
         let startedAt = Date()
         runTask = Task {
@@ -261,9 +282,9 @@ final class PromptTestLabStore: ObservableObject {
                                     cells: [])
             // Sequential, one call at a time: foreground Apple Intelligence is unlimited, but a burst of
             // parallel calls would still contend for the model and muddy the timings.
-            for prompt in selected {
+            for (prompt, promptCases) in plan {
                 currentPrompt = prompt.title
-                for (index, testCase) in testCases.enumerated() {
+                for (index, testCase) in promptCases.enumerated() {
                     if Task.isCancelled { break }
                     currentCaseIndex = index + 1
                     let cell = await runCell(testCase, prompt: prompt)
@@ -311,7 +332,7 @@ final class PromptTestLabStore: ObservableObject {
                 (id: id, title: ApplePromptVariant(rawValue: id)?.title ?? id, isCustom: false)
               }
             : run.promptSnapshots.map { (id: $0.id, title: $0.title, isCustom: $0.isCustom) }
-        return prompts.compactMap { prompt in
+        var scores = prompts.compactMap { prompt -> VariantScore? in
             let cells = run.cells.filter { $0.variant == prompt.id }
             guard !cells.isEmpty else { return nil }
             return VariantScore(promptId: prompt.id, title: prompt.title, isCustom: prompt.isCustom,
@@ -319,7 +340,24 @@ final class PromptTestLabStore: ObservableObject {
                                 failures: cells.filter { $0.final == nil }.count,
                                 meanF1: cells.map(\.f1).reduce(0, +) / Double(cells.count),
                                 exactCount: cells.filter(\.exactMatch).count)
-        }.sorted { ($0.meanF1, $0.exactPct) > ($1.meanF1, $1.exactPct) }
+        }
+        // Targeted prompts each have one cell, so their per-prompt rows are single-case scores. The
+        // number that compares against a full-run prompt (e.g. v12 over 96 cases) is the aggregate
+        // across all targeted cells — add it as its own leaderboard row.
+        let targetedIds = Set(prompts.filter { $0.title.hasPrefix("targeted:") }.map(\.id))
+        if targetedIds.count > 1 {
+            let cells = run.cells.filter { targetedIds.contains($0.variant) }
+            if !cells.isEmpty {
+                scores.append(VariantScore(promptId: "targeted:combined",
+                                           title: "targeted:* combined (\(targetedIds.count) prompts)",
+                                           isCustom: true,
+                                           cells: cells.count,
+                                           failures: cells.filter { $0.final == nil }.count,
+                                           meanF1: cells.map(\.f1).reduce(0, +) / Double(cells.count),
+                                           exactCount: cells.filter(\.exactMatch).count))
+            }
+        }
+        return scores.sorted { ($0.meanF1, $0.exactPct) > ($1.meanF1, $1.exactPct) }
     }
 
     /// Display title for a cell's prompt id: the run's snapshot first (what it was when it ran),

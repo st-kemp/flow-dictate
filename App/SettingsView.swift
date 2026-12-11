@@ -30,7 +30,7 @@ struct SettingsView: View {
     /// Apple's own model and Rules uses no model.
     private var cleanupModelFooter: String {
         if cleanupEngine == CleanupEngines.onboardLLM.id {
-            return "The on-device model (Qwen2.5 via llama.cpp) runs after the rules and is checked against them; anything it drops or invents is replaced by the rules output. It uses the GPU while Flow Dictate is open and the CPU in the background (slower). Downloads are verified with SHA-256 and can be paused and resumed."
+            return "The checked model cleans up dictation while the app is open (4B models on the GPU); keyboard dictation always uses the Qwen2.5 1.5B on the CPU. The model runs after the rules and is checked against them; anything it drops or invents is replaced by the rules output. Downloads and imports are verified with SHA-256."
         }
         return "This model is only used when the cleanup engine is \"On-device model\". Apple Intelligence uses Apple's own model, and Rules uses no model."
     }

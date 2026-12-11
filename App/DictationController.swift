@@ -543,8 +543,11 @@ final class DictationController: ObservableObject {
         let model = LLMModel.selected
         let modelReady = ModelFiles.readyURL(for: model) != nil
         lines.append(DiagLine(label: "Cleanup engine", value: Prefs.string(Prefs.cleanupEngine, default: CleanupEngines.defaultID)))
-        lines.append(DiagLine(label: "Onboard model", value: model.rawValue + (modelReady ? " (verified)" : " (not downloaded)") + (LlamaRunner.isCompiledIn ? "" : ", llama.cpp not in this build"),
+        lines.append(DiagLine(label: "Onboard model (in-app)", value: model.rawValue + (modelReady ? " (verified)" : " (not downloaded; falls back to 1.5B/rules)") + (LlamaRunner.isCompiledIn ? "" : ", llama.cpp not in this build"),
                               status: modelReady && LlamaRunner.isCompiledIn ? .ok : .warn))
+        let kbReady = ModelFiles.readyURL(for: LLMModel.keyboardModel) != nil
+        lines.append(DiagLine(label: "Onboard model (keyboard)", value: LLMModel.keyboardModel.rawValue + (kbReady ? " (verified, CPU)" : " (not downloaded)"),
+                              status: kbReady ? .ok : .warn))
         lines.append(DiagLine(label: "Model runtime", value: llamaStatus.loaded))
         lines.append(DiagLine(label: "Last model run", value: llamaStatus.lastRun))
         lines.append(DiagLine(label: "Speech engine", value: Prefs.string(Prefs.speechEngine, default: SpeechEngines.defaultID) + " / Whisper " + WhisperStore.shared.summary))

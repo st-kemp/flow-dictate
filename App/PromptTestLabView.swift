@@ -50,8 +50,9 @@ struct PromptTestLabView: View {
             Text(lab.categoryCounts.map { "\($0.0): \($0.1)" }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(Color.secondary)
             Text("Runs each selected prompt over every case through the real cleanup path (model + validator + PostPolish), " +
-                 "with the current writing style and no custom vocabulary, so runs stay comparable. A full run with all \(lab.selectedPrompts.count) selected prompts is " +
-                 "\(lab.cases.count * lab.selectedPrompts.count) calls and takes a few minutes — keep Flow Dictate open until it finishes.")
+                 "with the current writing style and no custom vocabulary, so runs stay comparable. A custom prompt named " +
+                 "\"targeted:<caseId>\" (e.g. \"targeted:blurt-01\") runs only on that one case. The selected prompts are " +
+                 "\(lab.plannedCellCount) calls — keep Flow Dictate open until the run finishes.")
                 .font(.caption).foregroundStyle(Color.secondary)
         }
         .padding()
@@ -81,7 +82,7 @@ struct PromptTestLabView: View {
                 .accessibilityIdentifier("promptLabRun")
                 Text(lab.selectedPrompts.isEmpty
                      ? "Select at least one prompt below to run."
-                     : "Runs each selected prompt over all \(lab.cases.count) cases, one call at a time. Results are saved on this phone and can be exported below.")
+                     : "Runs the selected prompts (\(lab.plannedCellCount) calls), one at a time. Results are saved on this phone and can be exported below.")
                     .font(.caption).foregroundStyle(Color.secondary)
             }
         }
@@ -118,7 +119,7 @@ struct PromptTestLabView: View {
                 }
                 .disabled(lab.isRunning)
             }
-            Text("\(lab.selectedPrompts.count) selected · \(lab.selectedPrompts.count * lab.cases.count) calls per run")
+            Text("\(lab.selectedPrompts.count) selected · \(lab.plannedCellCount) calls per run (targeted:<caseId> prompts run on one case each)")
                 .font(.caption).foregroundStyle(Color.secondary)
         }
         .padding()

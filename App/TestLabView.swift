@@ -70,6 +70,8 @@ enum BuildInfo {
             "aiAvailability": LLMPolisher.availabilityDescription,
             "onboardModel": LLMModel.selected.rawValue,
             "onboardModelReady": ModelFiles.readyURL(for: LLMModel.selected) != nil ? "yes" : "no",
+            "keyboardModel": LLMModel.keyboardModel.rawValue,
+            "keyboardModelReady": ModelFiles.readyURL(for: LLMModel.keyboardModel) != nil ? "yes" : "no",
             "llamaCompiled": LlamaRunner.isCompiledIn ? "yes" : "no",
             "whisperCompiled": WhisperSupport.isCompiledIn ? "yes" : "no",
         ]
@@ -237,6 +239,9 @@ struct TestLabView: View {
     @StateObject private var lab = TestLabStore()
     @AppStorage(Prefs.aiPolish) private var aiPolish = true
     @AppStorage(Prefs.saveAudio) private var saveAudio = false
+    /// Which Qwen model the on-device engine runs in the lab (same selection as Settings; switch and re-record
+    /// the same prompt to compare, e.g. fine-tuned 4B vs stock 1.5B). Each result's engine detail records it.
+    @AppStorage(Prefs.llmModel) private var modelID = LLMModel.defaultModel.rawValue
     @State private var index = 0
     @State private var waitingForResult = false
     @State private var exportURLs: [URL] = []
@@ -286,6 +291,16 @@ struct TestLabView: View {
             Toggle("Save audio of each recording (.m4a)", isOn: $saveAudio)
                 .font(.caption)
                 .accessibilityIdentifier("labSaveAudio")
+            Picker("On-device model", selection: $modelID) {
+                ForEach(LLMModel.allCases) { model in
+                    Text(model.title + (ModelFiles.readyURL(for: model) == nil ? " (not downloaded)" : "")).tag(model.rawValue)
+                }
+            }
+            .font(.caption)
+            .accessibilityIdentifier("labModelPicker")
+            .onChange(of: modelID) { _, _ in Task { await LlamaRunner.shared.unload() } }
+            Text("The on-device engine runs the model above (4B on the GPU while the app is open). Switch it and re-record the same prompt to compare models; the export records which model produced each result.")
+                .font(.caption).foregroundStyle(Color.secondary)
         }
     }
 
