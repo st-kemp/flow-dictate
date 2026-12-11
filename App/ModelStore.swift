@@ -69,10 +69,8 @@ enum LLMModel: String, CaseIterable, Identifiable {
     static var selected: LLMModel { LLMModel(rawValue: Prefs.string(Prefs.llmModel, default: defaultModel.rawValue)) ?? defaultModel }
 
     /// A download URL the user pasted for this model (ft4), remembered across launches.
-    var customURL: String? {
-        get { UserDefaults.standard.string(forKey: "modelCustomURL." + rawValue) }
-        nonmutating set { UserDefaults.standard.set(newValue, forKey: "modelCustomURL." + rawValue) }
-    }
+    var customURL: String? { UserDefaults.standard.string(forKey: "modelCustomURL." + rawValue) }
+    func setCustomURL(_ url: String?) { UserDefaults.standard.set(url, forKey: "modelCustomURL." + rawValue) }
 }
 
 /// Where model files live: the app container's Application Support/Models, excluded from iCloud/iTunes backup.
@@ -202,7 +200,7 @@ final class ModelDownloader: NSObject, ObservableObject {
             let trimmed = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed != model.customURL {
                 try? FileManager.default.removeItem(at: ModelFiles.resumeDataURL(for: model))
-                model.customURL = trimmed
+                model.setCustomURL(trimmed)
             }
         }
         guard let downloadURL = model.customURL.flatMap(URL.init(string:)) ?? model.url else {
