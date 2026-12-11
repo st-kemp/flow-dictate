@@ -6,7 +6,7 @@
 
 extension OutputGuard {
     static let freeWords: Set<String> = Set(("um uh er ah hmm erm like you know so okay well just i mean basically literally actually no wait sorry make that " +
-        "scratch delete never mind or oops first second third fourth fifth sixth number bullet point dash comma period full stop question " +
+        "scratch delete never mind or oops first second third fourth fifth sixth one two three four five six seven eight nine ten number bullet point dash comma period full stop question " +
         "exclamation mark new line paragraph colon open close quote a m p am pm oclock o clock dollars dollar percent cents and the to at hey hi")
         .split(separator: " ").map(String.init))
     static let markers = ["no wait", "actually", "i mean", "sorry", "make that", "scratch that", "wait no", "no weight", "or no", "delete that", "never mind", "no"]
