@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "description": "Prompt Test Lab cases: fresh synthetic dictations for A/B-testing the Apple Intelligence prompt variants. Every raw is lowercase, unpunctuated speech as the recognizer would deliver it; every expected follows the prompt's formatting rules (intro line + colon, '- ' bullets, '1. ' numbered lists, blank line between paragraphs, email greeting/sign-off on their own lines). v1 (30 cases, 2026-12-10) verified new against the golden dev + held-out sets and against the prompts' own few-shot examples. v2 adds 60 cases (total 90) the same way, weighted toward the stubborn areas: 'I mean' replacements, corrections of numbers/codes, removals inside lists, misheard list markers, and digit conversions. Scores on v2 are NOT directly comparable to v1 scores — the lab records the test set version in every run.",
+  "version": 3,
+  "description": "Prompt Test Lab cases: fresh synthetic dictations for A/B-testing the Apple Intelligence prompt variants. Every raw is lowercase, unpunctuated speech as the recognizer would deliver it; every expected follows the prompt's formatting rules (intro line + colon, '- ' bullets, '1. ' numbered lists, blank line between paragraphs, email greeting/sign-off on their own lines). v1 (30 cases, 2026-12-10) verified new against the golden dev + held-out sets and against the prompts' own few-shot examples. v2 adds 60 cases (total 90) the same way, weighted toward the stubborn areas: 'I mean' replacements, corrections of numbers/codes, removals inside lists, misheard list markers, and digit conversions. Scores on v2 are NOT directly comparable to v1 scores \u2014 the lab records the test set version in every run. v3 adds 6 blurt cases (long single-sentence run-ons, golden = 3 paragraphs).",
   "cases": [
     {
       "category": "lists",
@@ -541,6 +541,42 @@
       "category": "mixed",
       "raw": "the dentist appointment is thursday no wait friday at nine and bring the insurance card",
       "expected": "The dentist appointment is Friday at nine. Bring the insurance card."
+    },
+    {
+      "id": "blurt-01",
+      "category": "blurt",
+      "raw": "so the kitchen is still driving me crazy because the stools we got are fine but the counters feel too dark against the white cabinets and i keep thinking we should have gone with something lighter and then there's the whole lighting situation too because the pendants over the island are way too dim in the evening and i don't know if it's the bulbs or the fixtures themselves and honestly i should just pick a weekend and deal with all of it at once instead of thinking about it every time i walk in there",
+      "expected": "So the kitchen is still driving me crazy, because the stools we got are fine, but the counters feel too dark against the white cabinets. I keep thinking we should have gone with something lighter.\n\nThen there's the whole lighting situation too, because the pendants over the island are way too dim in the evening. I don't know if it's the bulbs or the fixtures themselves.\n\nHonestly, I should just pick a weekend and deal with all of it at once instead of thinking about it every time I walk in there."
+    },
+    {
+      "id": "blurt-02",
+      "category": "blurt",
+      "raw": "i've been looking at the bentonville jobs again and there's a senior design role that actually looks like a pretty good fit since it's mostly product design work and not the hvac stuff i keep saying i'm not interested in and the team seems solid from what i can tell but i still haven't decided whether to apply because moving the family up there is a big deal and the timing with everything else going on is kind of awkward and i want to talk it over with my wife before i do anything",
+      "expected": "I've been looking at the Bentonville jobs again, and there's a senior design role that actually looks like a pretty good fit, since it's mostly product design work and not the HVAC stuff I keep saying I'm not interested in. The team seems solid from what I can tell.\n\nBut I still haven't decided whether to apply, because moving the family up there is a big deal, and the timing with everything else going on is kind of awkward.\n\nI want to talk it over with my wife before I do anything."
+    },
+    {
+      "id": "blurt-03",
+      "category": "blurt",
+      "raw": "the truck needs new tires pretty soon and i should probably get the oil changed while i'm at it and the registration is coming up too so that's another thing to deal with and i keep putting it off because every time i think about taking it in i remember how long it takes and how much it costs and then i wonder if i should just do the brakes at the same time since they're starting to squeak a little when i stop",
+      "expected": "The truck needs new tires pretty soon, and I should probably get the oil changed while I'm at it. The registration is coming up too, so that's another thing to deal with.\n\nI keep putting it off, because every time I think about taking it in, I remember how long it takes and how much it costs.\n\nThen I wonder if I should just do the brakes at the same time, since they're starting to squeak a little when I stop."
+    },
+    {
+      "id": "blurt-04",
+      "category": "blurt",
+      "raw": "the backyard is still mostly shade because of that big oak and the grass just won't fill in no matter what i try and i've been thinking about getting some sod but the free stuff on marketplace is always the wrong kind or too far away and the shade tolerant kind is expensive and then there's the fence too because a couple of the pickets are loose and i should fix those before they fall off completely",
+      "expected": "The backyard is still mostly shade because of that big oak, and the grass just won't fill in no matter what I try.\n\nI've been thinking about getting some sod, but the free stuff on Marketplace is always the wrong kind or too far away, and the shade-tolerant kind is expensive.\n\nThen there's the fence too, because a couple of the pickets are loose, and I should fix those before they fall off completely."
+    },
+    {
+      "id": "blurt-05",
+      "category": "blurt",
+      "raw": "christmas is coming up fast and i still haven't figured out gifts for my parents and i was thinking about the calgary trip but flights are expensive right now and the timing is tricky with work and then there's the whole question of whether we host here or go up there and honestly i should just ask them what they want to do instead of guessing and stressing about it for another two weeks",
+      "expected": "Christmas is coming up fast, and I still haven't figured out gifts for my parents. I was thinking about the Calgary trip, but flights are expensive right now, and the timing is tricky with work.\n\nThen there's the whole question of whether we host here or go up there.\n\nHonestly, I should just ask them what they want to do instead of guessing and stressing about it for another two weeks."
+    },
+    {
+      "id": "blurt-06",
+      "category": "blurt",
+      "raw": "my phone is almost out of storage again because of all the photos and videos and i keep getting that warning every time i try to take a picture and i know i should back everything up and delete the duplicates but i never actually sit down and do it and then there's the app situation too because half the apps i never use anymore and they're just taking up space and slowing things down",
+      "expected": "My phone is almost out of storage again because of all the photos and videos, and I keep getting that warning every time I try to take a picture.\n\nI know I should back everything up and delete the duplicates, but I never actually sit down and do it.\n\nThen there's the app situation too, because half the apps I never use anymore, and they're just taking up space and slowing things down."
     }
   ]
 }
