@@ -277,6 +277,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         if pendingResult == nil {
             for c in results where c.entry.age < Self.freshWindow && c.entry.age > -5 && !isConsumed(c.entry.id)
+                && c.entry.fromKeyboard
                 && !(c.entry.pendingAFM && AFMPolishHandoff.pendingRecord(id: c.entry.id) != nil) {
                 pendingResult = c.entry
                 pendingSource = c.source
@@ -287,6 +288,7 @@ final class KeyboardViewController: UIInputViewController {
             }
         } else if let pending = pendingResult,
                   let newer = results.first(where: { $0.entry.date > pending.date && $0.entry.age < Self.freshWindow && $0.entry.age > -5 && !isConsumed($0.entry.id)
+                      && $0.entry.fromKeyboard
                       && !($0.entry.pendingAFM && AFMPolishHandoff.pendingRecord(id: $0.entry.id) != nil) }) {
             // A newer dictation arrived while the old result was still pending (e.g. an unverified insert in a
             // field that never reports content). The old one stays unconsumed; the fresh one takes over
@@ -399,7 +401,7 @@ final class KeyboardViewController: UIInputViewController {
         KeyboardEventLog.record("AFM polish done", detail: AFMPolishHandoff.summary() ?? outcome.status)
         if !updated {
             // The result file is gone (pruned): deliver the polished text through the normal insert path.
-            pendingResult = HandoffEntry(id: entry.id, text: outcome.text, date: entry.date, note: note)
+            pendingResult = HandoffEntry(id: entry.id, text: outcome.text, date: entry.date, note: note, fromKeyboard: entry.fromKeyboard)
             pendingSource = "extension polish"
             pendingAttempts = 0
             nextAttemptAt = .distantPast

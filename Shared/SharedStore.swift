@@ -133,6 +133,11 @@ struct HandoffEntry: Equatable {
     /// fallback until the extension upgrades it. The keyboard must not insert it as-is while the polish
     /// record is live.
     var pendingAFM = false
+    /// True when the dictation was started from the keyboard. The keyboard only auto-inserts
+    /// keyboard-started results: an in-app dictation (testing, or the Copy fallback's source) must not
+    /// paste itself into whatever field the keyboard next opens. Records written before this field
+    /// existed read as false, so they never auto-insert (manual Insert still works).
+    var fromKeyboard = false
 
     var age: TimeInterval { Date().timeIntervalSince(date) }
 }
@@ -163,15 +168,16 @@ struct HandoffStore {
     /// Writes the result to its own file (result-<id>.json). app.json is only the legacy copy: before v4.1 the
     /// heartbeat's read-modify-write of app.json could overwrite a result saved a moment earlier.
     @discardableResult
-    func save(_ text: String, id: String = UUID().uuidString, note: String = "", pendingAFM: Bool = false) -> String {
+    func save(_ text: String, id: String = UUID().uuidString, note: String = "", pendingAFM: Bool = false, fromKeyboard: Bool = false) -> String {
         let now = Date().timeIntervalSince1970
-        Self.lastResultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id, "note": note, "pendingAFM": pendingAFM])
+        Self.lastResultFileWritten = SharedFiles.writeRecord(SharedFiles.resultPrefix, id: id, ["text": text, "date": now, "id": id, "note": note, "pendingAFM": pendingAFM, "fromKeyboard": fromKeyboard])
         SharedFiles.prune(SharedFiles.resultPrefix, keep: 10)
         var d = SharedFiles.read(file) ?? [:]
         d["text"] = text
         d["date"] = now
         d["id"] = id
         d["pendingAFM"] = pendingAFM
+        d["fromKeyboard"] = fromKeyboard
         SharedFiles.write(file, d)
         return id
     }
@@ -204,13 +210,15 @@ struct HandoffStore {
         for d in SharedFiles.records(SharedFiles.resultPrefix) {
             if let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String, let t = d["date"] as? Double {
                 entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t), note: (d["note"] as? String) ?? "",
-                                            pendingAFM: (d["pendingAFM"] as? Bool) ?? false))
+                                            pendingAFM: (d["pendingAFM"] as? Bool) ?? false,
+                                            fromKeyboard: (d["fromKeyboard"] as? Bool) ?? false))
             }
         }
         if let d = SharedFiles.read(file), let text = d["text"] as? String, !text.isEmpty, let id = d["id"] as? String,
            let t = d["date"] as? Double, !entries.contains(where: { $0.id == id }) {
             entries.append(HandoffEntry(id: id, text: text, date: Date(timeIntervalSince1970: t),
-                                        pendingAFM: (d["pendingAFM"] as? Bool) ?? false))
+                                        pendingAFM: (d["pendingAFM"] as? Bool) ?? false,
+                                        fromKeyboard: (d["fromKeyboard"] as? Bool) ?? false))
         }
         return entries.sorted { $0.date > $1.date }
     }
@@ -251,8 +259,10 @@ struct HandoffStore {
 enum PasteboardHandoff {
     static let markerType = "com.stephenkemp.flowdictate.result-marker"
 
-    static func write(text: String, id: String) {
-        let marker = id + "|" + String(Date().timeIntervalSince1970)
+    static func write(text: String, id: String, fromKeyboard: Bool = false) {
+        // Third marker part is the origin: "k" = started from the keyboard (auto-insert), "a" = in-app
+        // (no auto-insert). Markers written before this part existed have 2 parts and read as app-origin.
+        let marker = id + "|" + String(Date().timeIntervalSince1970) + "|" + (fromKeyboard ? "k" : "a")
         UIPasteboard.general.setItems([[
             "public.utf8-plain-text": text,
             markerType: Data(marker.utf8),
@@ -278,9 +288,9 @@ enum PasteboardHandoff {
     /// Writes the result and verifies it landed. setItems itself is non-throwing, so a "throw" isn't an
     /// observable mode; the three observable modes are changeCount unchanged, string mismatch, marker missing.
     @discardableResult
-    static func writeVerified(text: String, id: String) -> WriteReport {
+    static func writeVerified(text: String, id: String, fromKeyboard: Bool = false) -> WriteReport {
         let before = UIPasteboard.general.changeCount
-        write(text: text, id: id)
+        write(text: text, id: id, fromKeyboard: fromKeyboard)
         return verify(text: text, before: before)
     }
 
@@ -322,8 +332,10 @@ enum PasteboardHandoff {
               let marker = String(data: data, encoding: .utf8),
               let text = pb.string, !text.isEmpty else { return nil }
         let parts = marker.split(separator: "|")
-        guard parts.count == 2, let t = Double(parts[1]) else { return nil }
-        return HandoffEntry(id: String(parts[0]), text: text, date: Date(timeIntervalSince1970: t))
+        guard parts.count == 2 || parts.count == 3, let t = Double(parts[1]) else { return nil }
+        // 2-part markers predate the origin field and count as app-origin (no auto-insert).
+        return HandoffEntry(id: String(parts[0]), text: text, date: Date(timeIntervalSince1970: t),
+                            fromKeyboard: parts.count == 3 && parts[2] == "k")
     }
 }
 #endif

@@ -173,7 +173,9 @@ struct ContentView: View {
                     .lineLimit(3)
                     .textSelection(.enabled)
                 Button {
-                    PasteboardHandoff.write(text: result.text, id: result.id)
+                    // Explicit deliver-to-keyboard action: the user tapped Copy so this text should insert
+                    // when they switch back, so the clipboard marker carries the keyboard origin.
+                    PasteboardHandoff.write(text: result.text, id: result.id, fromKeyboard: true)
                     copiedFallback = true
                 } label: {
                     Label(copiedFallback ? "Copied — switch back and it should insert, or paste" : "Copy cleaned text",

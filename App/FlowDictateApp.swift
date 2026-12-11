@@ -69,8 +69,8 @@ enum HandoffSelfTest {
     static func seedIfRequested() {
         guard let text = ProcessInfo.processInfo.environment["FD_HANDOFF_TEST"], !text.isEmpty else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-            let id = HandoffStore().save(text)
-            PasteboardHandoff.write(text: text, id: id)
+            let id = HandoffStore().save(text, fromKeyboard: true)
+            PasteboardHandoff.write(text: text, id: id, fromKeyboard: true)
             DarwinNotifier.post(DarwinName.dictationFinished)
         }
     }

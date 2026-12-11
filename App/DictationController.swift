@@ -111,6 +111,13 @@ final class DictationController: ObservableObject {
 
     /// The Test Lab turns this off so its recordings don't go to the keyboard, clipboard or History.
     var deliversResults = true
+    /// Per-dictation origin: true when the dictation was started from the keyboard (URL with from=keyboard,
+    /// or the keyboard's startRequested signal), false when started in the app (record button). This is
+    /// per-dictation, not per-session: a keyboard Dictate tap mid-session still counts as keyboard-started,
+    /// where the session-level OnboardLLMEngine.keyboardSession would stay false. Written onto the result
+    /// so the keyboard only auto-inserts keyboard-started dictations — an in-app test dictation must not
+    /// paste itself into whatever field the keyboard next opens.
+    private var dictationFromKeyboard = false
     /// The Test Lab sets this to have the next recording's audio saved there (.m4a).
     var pendingAudioURL: URL?
 
@@ -136,7 +143,10 @@ final class DictationController: ObservableObject {
         lastConfirmedInsertedID = UserDefaults.standard.string(forKey: "fd.lastInsertedID")
         observers = [
             DarwinObserver(name: DarwinName.startRequested) { [weak self] in
-                Task { @MainActor in await self?.startListening() }
+                Task { @MainActor in
+                    self?.dictationFromKeyboard = true // the keyboard asked for this dictation
+                    await self?.startListening()
+                }
             },
             DarwinObserver(name: DarwinName.stopRequested) { [weak self] in
                 Task { @MainActor in await self?.stopListening() }
@@ -199,6 +209,7 @@ final class DictationController: ObservableObject {
             Task { await activateSession() }
         default:
             if fromKeyboard {
+                dictationFromKeyboard = true
                 if phase == .idle { OnboardLLMEngine.keyboardSession = true }
                 handoffMessage = "Recording started — returning…"
                 handoffReturned = false
@@ -231,7 +242,10 @@ final class DictationController: ObservableObject {
     func toggle() {
         if phase == .idle { OnboardLLMEngine.keyboardSession = false }
         Task {
-            if phase == .listening { await stopListening() } else { await startListening() }
+            if phase == .listening { await stopListening() } else {
+                dictationFromKeyboard = false // started from the app's own record button
+                await startListening()
+            }
         }
     }
 
@@ -383,7 +397,7 @@ final class DictationController: ObservableObject {
                     instructions: PromptChoice.current.instructions,
                     chunkSize: AppleChunkSize.current.rawValue,
                     vocabulary: Prefs.vocabularyWords)
-                store.save(result.text, id: id, note: lastFallbackNote, pendingAFM: true)
+                store.save(result.text, id: id, note: lastFallbackNote, pendingAFM: true, fromKeyboard: dictationFromKeyboard)
                 lastAFMPolishReport = recordOK
                     ? "handed to keyboard · rules text sent, extension polishes with Apple Intelligence"
                     : "handed to keyboard FAILED (no shared container) · rules text sent instead"
@@ -391,7 +405,7 @@ final class DictationController: ObservableObject {
                     ? "Apple Intelligence (keyboard): polishing in the keyboard…"
                     : "Apple Intelligence (keyboard) unavailable — rules text sent"
             } else {
-                id = store.save(result.text, note: lastFallbackNote)
+                id = store.save(result.text, note: lastFallbackNote, fromKeyboard: dictationFromKeyboard)
                 if result.engine == CleanupEngines.appleFM.id {
                     lastAFMPolishReport = "in-app (foreground)"
                 } else if !Prefs.bool(Prefs.aiPolish) {
@@ -403,14 +417,14 @@ final class DictationController: ObservableObject {
             // Persist first: file I/O works whatever the app state, and this is the record the result is
             // never lost to — the clipboard write below is expected to fail while backgrounded.
             LatestResultStore.save(id: id, text: result.text, note: lastFallbackNote)
-            var clipReport = PasteboardHandoff.writeVerified(text: result.text, id: id)
+            var clipReport = PasteboardHandoff.writeVerified(text: result.text, id: id, fromKeyboard: dictationFromKeyboard)
             var clipRetried = false
             if !clipReport.succeeded {
                 // One retry: covers the write racing the app's move to the background. A retry while still
                 // backgrounded is expected to fail the same way — iOS drops background pasteboard writes
                 // (foreground gate, not suspension) — so a failed retry is diagnostic, not a fix.
                 try? await Task.sleep(nanoseconds: 500_000_000)
-                clipReport = PasteboardHandoff.writeVerified(text: result.text, id: id)
+                clipReport = PasteboardHandoff.writeVerified(text: result.text, id: id, fromKeyboard: dictationFromKeyboard)
                 clipRetried = true
             }
             let appState = UIApplication.shared.applicationState
