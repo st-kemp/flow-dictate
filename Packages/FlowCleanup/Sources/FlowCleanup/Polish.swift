@@ -896,9 +896,22 @@ public enum PolishValidator {
         let inSet = Set(inWords)
         let inputHasNumbers = inWords.contains { w in w.first?.isNumber == true || numberWords.contains(w) }
 
+        // Numbers the model adds as list markers ("1. ", "2. ") are formatting, not invented
+        // numbers — the prompt tells it to number counted lists even when the speaker said no
+        // digits (run 13: list-10's numbered camping list was rejected for "adding a number").
+        var listNumbers = Set<String>()
+        for line in text.split(separator: "\n") {
+            let t = line.drop(while: { $0 == " " })
+            let d = t.prefix(while: { $0.isNumber })
+            if !d.isEmpty, let c = t.dropFirst(d.count).first, c == "." || c == ")" {
+                listNumbers.insert(String(d))
+            }
+        }
+
         var novel: [String] = []
         for w in outWords where !inSet.contains(w) && !glueWords.contains(w) {
             if w.first?.isNumber == true {
+                if listNumbers.contains(w) { continue }
                 if !inputHasNumbers { return Verdict(text: nil, reason: "added a number that wasn't said") }
                 continue
             }
@@ -908,7 +921,10 @@ public enum PolishValidator {
         if novel.count > max(3, outWords.count / 8) {
             return Verdict(text: nil, reason: "added words that weren't said: " + novel.prefix(5).joined(separator: ", "))
         }
-        if outWords.count > inWords.count + max(4, inWords.count * 15 / 100) {
+        // List markers don't count toward the output length either, or a long numbered list
+        // trips this check even though it adds no content words.
+        let listNumberCount = outWords.filter { listNumbers.contains($0) }.count
+        if outWords.count - listNumberCount > inWords.count + max(4, inWords.count * 15 / 100) {
             return Verdict(text: nil, reason: "much longer than what was said")
         }
         let corrections = correctionMarkers.reduce(0) { n, m in n + occurrences(of: m, in: originalLower) }
